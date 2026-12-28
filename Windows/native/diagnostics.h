@@ -1,0 +1,464 @@
+#pragma once
+#include "window.h"
+#include "desktop.h"
+#include <numeric>
+#include <iomanip>
+
+// Exercise the actual embedded VM and renderer without registering shortcuts,
+// replacing cursors, playing sounds or writing to the user's preferences.
+namespace test {
+struct Timing {
+    std::vector<double> ms;
+    void add(double start) { ms.push_back((now() - start) * 1000); }
+    void report(std::ostream &log, const char *label) {
+        std::sort(ms.begin(), ms.end());
+        log << label << " samples=" << ms.size() << " median=" << ms[ms.size() / 2]
+            << " p95=" << ms[ms.size() * 95 / 100] << " max=" << ms.back()
+            << " over16=" << std::count_if(ms.begin(), ms.end(), [](double v) { return v > 16.67; })
+            << " over33=" << std::count_if(ms.begin(), ms.end(), [](double v) { return v > 33.34; })
+            << std::endl;
+    }
+};
+// Drive the same worker and UI composition path used by the interactive
+// window. Report time on the input thread separately from delivered poses.
+inline void interactive(std::ostream &log) {
+    ui::Window v;
+    auto start = now();
+    v.init(true);
+    v.layout(953, 640);
+    v.cfg.zh = false;
+    double last = 0, first = 0;
+    Timing gaze, panels, delivered;
+    unsigned previous = 0;
+    int frames = 0;
+    auto timer =
+        CreateWaitableTimerEx(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    if (!timer)
+        timer = CreateWaitableTimer(nullptr, FALSE, nullptr);
+    check(timer != nullptr);
+    for (int i = 0; i < 340; i++) {
+        double a = now();
+        switch (i) {
+        case 140:
+            v.open(ui::Pets);
+            break;
+        case 163:
+            v.activate(ui::Group + 4);
+            break;
+        case 185:
+            v.activate(ui::Pet + 10);
+            break;
+        case 210:
+            v.open(ui::States);
+            break;
+        case 239:
+            v.open(ui::Settings);
+            break;
+        case 260:
+            v.activate(ui::Tab + 2);
+            break;
+        case 276:
+            v.activate(ui::Sounds);
+            break;
+        case 296:
+            v.pressed = ui::Volume;
+            break;
+        case 313:
+            v.pressed = 0;
+            v.open(ui::None);
+            break;
+        }
+        if (v.pressed == ui::Volume)
+            v.drag(650.f + (i - 296) * 14);
+        v.render(a, {float(500 + 230 * cos(a * 4)), float(310 + 180 * sin(a * 4))});
+        double end = now();
+        if (i >= 140)
+            panels.add(a);
+        else if (i >= 50)
+            gaze.add(a);
+        if (v.presented && previous != v.presented) {
+            if (!first)
+                first = end;
+            else if (i > 50)
+                delivered.ms.push_back((end - last) * 1000);
+            previous = v.presented;
+            last = end;
+            frames++;
+        }
+        if (i == 0)
+            log << "interactive_first_ui_ms=" << (end - start) * 1000 << std::endl;
+        double remaining = 1. / 60 - (now() - a);
+        if (remaining > 0) {
+            LARGE_INTEGER due;
+            due.QuadPart = -std::max(1LL, (long long)ceil(remaining * 1e7));
+            check(SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE) != FALSE);
+            WaitForSingleObject(timer, 100);
+        }
+    }
+    CloseHandle(timer);
+    check(!delivered.ms.empty() && v.cfg.pet == 10 && v.cfg.volume >= 90 && !v.cfg.sounds);
+    log << "interactive_first_pet_ms=" << (first - start) * 1000 << " distinct_poses=" << frames << std::endl;
+    gaze.report(log, "ui_gaze");
+    panels.report(log, "ui_switch_drag");
+    delivered.report(log, "new_pose_interval");
+}
+// Measure simultaneous settings + desktop delivery including layered updates.
+// The test windows are off the virtual desktop and cannot receive input.
+inline void combined(std::ostream &log, HINSTANCE instance) {
+    ui::Window v;
+    v.create(instance);
+    v.init(true);
+    v.cfg.zh = false;
+    Desktop desktop;
+    Config cfg;
+    for (auto layer : {&desktop.body, &desktop.ball}) {
+        layer->hwnd =
+            CreateWindowEx(WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_TOOLWINDOW, L"STATIC",
+                           L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, instance, nullptr);
+        check(layer->hwnd != nullptr);
+    }
+    int left = GetSystemMetrics(SM_XVIRTUALSCREEN) - 3200;
+    desktop.area = {left, -3000, left + 1600, -2100};
+    desktop.start(v.hwnd);
+    Timing submit, intervals, settings;
+    auto timer =
+        CreateWaitableTimerEx(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    if (!timer)
+        timer = CreateWaitableTimer(nullptr, FALSE, nullptr);
+    check(timer != nullptr);
+    double start = now(), last = 0, nextUi = 0, nextDesktop = 0;
+    int phase = -1;
+    for (;;) {
+        MSG msg;
+        while (PeekMessage(&msg, v.hwnd, failedPanel, petReady, PM_REMOVE)) {
+            check(msg.message != failedPanel);
+            if (desktop.present(cfg)) {
+                double time = now() - start;
+                if (last > 1.)
+                    intervals.ms.push_back((time - last) * 1000);
+                last = time;
+            }
+        }
+        double t = now() - start;
+        if (t >= 7)
+            break;
+        if (int(t) != phase) {
+            phase = int(t);
+            switch (phase) {
+            case 1:
+                v.open(ui::Pets);
+                break;
+            case 2:
+                v.activate(ui::Group + 4);
+                break;
+            case 3:
+                v.activate(ui::Pet + 10);
+                cfg.pet = 10;
+                desktop.reset();
+                break;
+            case 4:
+                v.open(ui::States);
+                break;
+            case 5:
+                v.open(ui::Settings);
+                v.activate(ui::Tab + 2);
+                break;
+            case 6:
+                v.open(ui::None);
+                break;
+            }
+        }
+        POINT p{LONG(left + 680 + 320 * cos(t * 3)), LONG(-2600 + 240 * sin(t * 3))};
+        if (t >= nextDesktop && !desktop.working) {
+            double a = now();
+            desktop.request(cfg, p, t, phase == 1 ? L"drag" : phase == 2 ? L"drop" : L"", false);
+            if (t > 1)
+                submit.add(a);
+            nextDesktop = t + 1. / 120;
+        }
+        if (t >= nextUi) {
+            double a = now();
+            v.render(t, {float(p.x - left - 100), float(p.y + 3000)});
+            if (t > 1)
+                settings.add(a);
+            nextUi = t + 1. / 60;
+        }
+        double remaining = std::min(nextUi, desktop.working ? nextUi : nextDesktop) - (now() - start);
+        if (remaining > 0) {
+            LARGE_INTEGER due;
+            due.QuadPart = -std::max(1LL, (long long)ceil(remaining * 1e7));
+            check(SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE) != FALSE);
+            MsgWaitForMultipleObjects(1, &timer, FALSE, 30, QS_POSTMESSAGE);
+        }
+    }
+    desktop.stop();
+    CloseHandle(timer);
+    for (HWND hwnd : {desktop.body.hwnd, desktop.ball.hwnd, v.hwnd})
+        DestroyWindow(hwnd);
+    check(!submit.ms.empty() && !intervals.ms.empty() && !settings.ms.empty());
+    log << "Concurrent load, offscreen Windows layers, after one second warmup" << std::endl;
+    submit.report(log, "submit");
+    settings.report(log, "compose_ui");
+    intervals.report(log, "desktop_interval");
+}
+inline void benchmark(HINSTANCE instance) {
+    std::ofstream log("benchmark.txt");
+    log << std::fixed << std::setprecision(2)
+        << "CPU render time in milliseconds, excludes window composition and frame pacing\n";
+    combined(log, instance);
+    interactive(log);
+    ui::Window v;
+    double start = now();
+    v.init();
+    v.layout(953, 640);
+    v.cfg.zh = false;
+    v.render(0, {});
+    log << "open_first_frame=" << (now() - start) * 1000 << std::endl;
+    auto &m = v.vm;
+    draw::Surface body, ball;
+    body.resize(300, 300);
+    ball.resize(300, 300);
+    for (int mode = 0; mode < 3; mode++) {
+        Timing motion, render, all;
+        auto key = animals[mode == 2 ? 10 : 0].key;
+        m.call(0, key, true, L"");
+        for (int i = 0; i < 220; i++) {
+            double a = now(), t = i / 120.;
+            auto d = m.frame(1, t * 1000, 1. / 120, 600 + 275 * sin(t * 4), 450 + 155 * cos(t * 5), 1600, 900,
+                             key, .95, mode == 1 && i > 5 ? L"drag" : L"", 1, 0);
+            double b = now();
+            v.painter.paint(body, d, 0, 0, 1);
+            auto yarn = m.frame(2);
+            if (yarn[0] > 5)
+                v.painter.paint(ball, yarn, 0, 0, 1);
+            if (i >= 60) {
+                motion.ms.push_back((b - a) * 1000);
+                render.add(b);
+                all.add(a);
+            }
+        }
+        motion.report(log, "  model");
+        render.report(log, "  paint");
+        all.report(log, mode == 0 ? "follow" : mode == 1 ? "drag_yarn" : "red_panda");
+    }
+    for (int mode = 0; mode < 2; mode++) {
+        Timing t;
+        for (int i = 0; i < 140; i++) {
+            double a = now(), time = 1 + (i + mode * 140) / 60.;
+            if (mode)
+                switch (i) {
+                case 0:
+                    v.open(ui::Pets);
+                    break;
+                case 25:
+                    v.activate(ui::Group + 4);
+                    break;
+                case 40:
+                    v.activate(ui::Pet + 10);
+                    break;
+                case 56:
+                    v.open(ui::States);
+                    break;
+                case 76:
+                    v.open(ui::Settings);
+                    break;
+                case 90:
+                    v.activate(ui::Tab + 2);
+                    break;
+                case 106:
+                    v.activate(ui::Sounds);
+                    break;
+                case 120:
+                    v.open(ui::None);
+                    break;
+                }
+            v.render(time, {float(400 + 310 * sin(time * 3)), float(310 + 180 * cos(time * 3))});
+            t.add(a);
+        }
+        t.report(log, mode ? "settings_switch" : "settings_gaze");
+    }
+}
+inline void screenshots(ui::Window &v) {
+    std::filesystem::create_directories(L"windows-settings");
+    v.snapshot = true;
+    v.layout(1906, 1280);
+    for (bool zh : {false, true}) {
+        auto render = [&](const wchar_t *name, int id, int pet, int tab = 0) {
+            v.cfg = Config{};
+            v.cfg.zh = zh;
+            v.cfg.pet = pet;
+            if (id == ui::Settings && tab == 0) {
+                v.cfg.pointer = Paw;
+                v.cfg.front = true;
+                v.cfg.captures = v.cfg.everywhere = false;
+            }
+            v.invalidate();
+            v.drawer = 0;
+            v.open(id);
+            v.tab = tab;
+            v.render(0, {});
+            v.frame.save(wstring(L"windows-settings/") + (zh ? L"zh-" : L"en-") + name + L".png");
+        };
+        render(L"home", 0, 0);
+        render(L"wild", ui::Pets, 10);
+        render(L"cats", ui::Pets, 0);
+        render(L"cursor", ui::Settings, 0);
+        render(L"actions", ui::Settings, 0, 1);
+        render(L"general", ui::Settings, 1, 2);
+        render(L"states", ui::States, 0);
+    }
+}
+inline void selfTest(ui::Window &v, HINSTANCE instance) {
+    std::ofstream log("self-test.txt");
+    auto require = [](bool ok, const char *error) {
+        if (!ok)
+            throw std::runtime_error(error);
+    };
+    draw::Surface sprite;
+    sprite.resize(360, 320);
+    Config cfg;
+    std::stringstream legacy("orange\n78\n1\n");
+    cfg.read(legacy);
+    require(cfg.pet == 1 && cfg.size == 95 && cfg.yarn, "legacy preferences");
+    cfg.colors[1] = L"#F4C084";
+    cfg.opacity = 61;
+    cfg.size = 116;
+    Config other;
+    auto json = cfg.preset();
+    require(other.importPet(v.vm, wide(json.data(), int(json.size()))) && other.preset() == json,
+            "preset round-trip");
+    require(!other.importPet(v.vm, L"{}") && !other.importPet(v.vm, L"not JSON"), "preset validation");
+    std::stringstream saved;
+    cfg.write(saved);
+    other.read(saved);
+    require(other.preset() == json, "settings round-trip");
+    log << "Preferences and presets passed" << std::endl;
+    for (auto &a : animals) {
+        int count = 0;
+        for (auto &clip : clips) {
+            for (bool shading : {true, false}) {
+                auto d = v.vm.frame(5, a.key, clip.key, .46, 0, shading, L"", 1, 0, 0, 0, 0, 0);
+                v.painter.paint(sprite, d, 180, 215, 1.5f);
+                int opaque = 0;
+                for (int i = 0; i < sprite.w * sprite.h; i++)
+                    if (sprite.pixels[4 * i + 3] >= 220)
+                        opaque++;
+                require(opaque > 300, "empty sprite");
+                ++count;
+            }
+        }
+        log << ascii(a.key) << " " << count << " frames passed" << std::endl;
+    }
+    auto &m = v.vm;
+    m.call(0, L"black", 1, L"");
+    bool ball = false;
+    for (int i = 0; i < 200; i++) {
+        double t = i * 16.;
+        if (i == 10)
+            m.call(4, 0, 120, t);
+        m.call(3, 400 + i, 400, t);
+        auto d = m.frame(1, t, .016, 400 + i, 400, 1200, 800, L"black", .95,
+                         i == 4              ? L"left"
+                         : i >= 40 && i < 90 ? L"drag"
+                         : i == 90           ? L"drop"
+                                             : L"",
+                         1, i >= 170);
+        v.painter.paint(sprite, d, 0, 0, 1);
+        auto yarn = m.frame(2);
+        if (yarn[0] > 5) {
+            ball = true;
+            v.painter.paint(sprite, yarn, 0, 0, 1);
+        }
+    }
+    require(ball && m.frame(2)[0] == 5, "yarn release");
+    log << "Pointer, wheel, yarn, loading passed" << std::endl;
+    v.create(instance);
+    v.snapshot = true;
+    v.layout(953, 640);
+    auto click = [&](int x, int y) {
+        SendMessage(v.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x, y));
+        SendMessage(v.hwnd, WM_LBUTTONUP, 0, MAKELPARAM(x, y));
+        v.render(0, {});
+    };
+    const auto style = GetWindowLongPtr(v.hwnd, GWL_STYLE);
+    require((style & WS_OVERLAPPEDWINDOW) == WS_OVERLAPPEDWINDOW, "window buttons");
+    v.render(0, {});
+    click(837, 41);
+    click(860, 181);
+    require(v.drawer == ui::Settings && v.tab == 2, "navigation");
+    RECT before{}, after{};
+    GetWindowRect(v.hwnd, &before);
+    SendMessage(v.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(790, 323));
+    SendMessage(v.hwnd, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(649, 325));
+    require(v.cfg.volume == 0, "volume drag");
+    SendMessage(v.hwnd, WM_LBUTTONUP, 0, MAKELPARAM(947, 330));
+    GetWindowRect(v.hwnd, &after);
+    require(v.cfg.volume == 100 && EqualRect(&before, &after), "slider moved window");
+    click(859, 252);
+    require(!v.cfg.sounds, "toggle");
+    click(900, 40);
+    click(885, 181);
+    click(771, 267);
+    require(v.cfg.pet == 10, "choose panda");
+    v.wheel(500);
+    v.render(0, {});
+    click(649, 499);
+    require(v.cfg.opacity == 10, "opacity drag");
+    click(754, 42);
+    click(675, 216);
+    require(v.playing == 0, "action selection");
+    // Off-screen layered-window smoke test, with the real model worker.
+    // Never call SetSystemCursor or register for input in diagnostics.
+    Desktop desktop;
+    for (auto layer : {&desktop.body, &desktop.ball}) {
+        layer->hwnd =
+            CreateWindowEx(WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_TOOLWINDOW, L"STATIC",
+                           L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, instance, nullptr);
+        check(layer->hwnd != nullptr);
+    }
+    desktop.area = {-14000, -14000, -12800, -13200};
+    desktop.start(v.hwnd);
+    for (int i = 0; i < 20; i++) {
+        if (i == 10) {
+            desktop.dpi = 2;
+            desktop.reset();
+            cfg.pet = 10;
+        }
+        POINT at{-13500 + i * 4, -13650};
+        require(desktop.request(cfg, at, i * .016,
+                                i > 1 && i < 8 ? L"drag"
+                                : i == 8       ? L"drop"
+                                               : L"",
+                                false),
+                "model busy");
+        double deadline = now() + 10;
+        MSG msg{};
+        while (!PeekMessage(&msg, v.hwnd, failedPanel, petReady, PM_REMOVE)) {
+            require(now() < deadline, "desktop timeout");
+            Sleep(1);
+        }
+        require(desktop.present(cfg) && desktop.body.visible, "layer presentation");
+        require(desktop.body.w == (i >= 10 ? 600 : 300), "DPI change");
+        if (i == 7)
+            require(desktop.ball.visible, "yarn layer missing");
+    }
+    desktop.stop();
+    DestroyWindow(desktop.body.hwnd);
+    DestroyWindow(desktop.ball.hwnd);
+    log << "Worker and off-screen desktop layers at 100% and 200% passed" << std::endl;
+    DestroyWindow(v.hwnd);
+    log << "Win32 window controls, slider capture, toggles, scroll and actions passed" << std::endl;
+}
+} // namespace test
+inline void diagnostics(HINSTANCE instance, const wstring &arg) {
+    if (arg == L"--benchmark") {
+        test::benchmark(instance);
+        return;
+    }
+    ui::Window v;
+    v.init();
+    if (arg == L"--self-test")
+        test::selfTest(v, instance);
+    else
+        test::screenshots(v);
+}

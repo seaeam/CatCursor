@@ -1,0 +1,472 @@
+#pragma once
+#include "settings.h"
+#include <windowsx.h>
+#include <commdlg.h>
+#include <shellapi.h>
+#include <thread>
+
+namespace ui {
+struct Window : SettingsView {
+    HWND hwnd = nullptr;
+    Shared *shared = nullptr;
+    bool done = false, error = false, tracking = false;
+    double deadline = 0;
+    void publish() {
+        if (pressed == Volume || pressed == Opacity)
+            dirty = true;
+        else
+            invalidate();
+        if (!shared)
+            return;
+        shared->store(cfg);
+        PostMessage(shared->control, changed, 0, 0);
+    }
+    void sync() {
+        auto next = shared->snapshot();
+        if ((pressed == Volume || pressed == Opacity) && next.pet == cfg.pet && next.paused == cfg.paused)
+            return;
+        if (next.pet != cfg.pet) {
+            playing = -1;
+            family = familyOf(next.pet);
+        }
+        if (cfg.pet != next.pet || cfg.zh != next.zh || cfg.tint() != next.tint() ||
+            cfg.shading != next.shading)
+            invalidate();
+        else {
+            info.valid = card.valid = false;
+            dirty = true;
+        }
+        cfg = next;
+        SetWindowText(hwnd, tr(L"猫猫光标", L"Cat cursor"));
+    }
+    void fileError() {
+        MessageBox(hwnd,
+                   tr(L"请选择由猫猫光标导出的 .catcursor 文件，或检查文件权限。",
+                      L"Choose a .catcursor preset exported by Cat cursor, or check file permissions."),
+                   tr(L"无法读写宠物文件", L"Could not read or save pet"), MB_ICONWARNING);
+    }
+    void load(const wchar_t *file) {
+        if (!vm.runtime)
+            vm.init();
+        std::ifstream input(std::filesystem::path(file), std::ios::binary);
+        char data[4097];
+        input.read(data, sizeof data);
+        auto n = int(input.gcount());
+        if (_wcsicmp(PathFindExtension(file), L".catcursor") || !n || n > 4096 ||
+            !cfg.importPet(vm, wide(data, n))) {
+            fileError();
+            return;
+        }
+        playing = -1;
+        family = familyOf(cfg.pet);
+        resetScroll();
+        publish();
+    }
+    void fileDialog(bool save) {
+        wchar_t path[MAX_PATH]{};
+        if (save)
+            swprintf_s(path, L"%ls.catcursor", cfg.key());
+        OPENFILENAME dialog{sizeof(dialog)};
+        dialog.hwndOwner = hwnd;
+        dialog.lpstrFilter = L"Cat cursor (*.catcursor)\0*.catcursor\0";
+        dialog.lpstrDefExt = L"catcursor";
+        dialog.lpstrFile = path;
+        dialog.nMaxFile = MAX_PATH;
+        dialog.Flags = OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
+        if (save && GetSaveFileName(&dialog)) {
+            std::ofstream file(std::filesystem::path(path), std::ios::binary);
+            file << cfg.preset();
+            file.close();
+            if (!file)
+                fileError();
+        } else if (!save && GetOpenFileName(&dialog))
+            load(path);
+    }
+    void color() {
+        COLORREF custom[16]{};
+        CHOOSECOLOR picker{sizeof(picker)};
+        int value = cfg.rgb();
+        picker.hwndOwner = hwnd;
+        picker.lpCustColors = custom;
+        picker.rgbResult = RGB(value >> 16, value >> 8, value);
+        picker.Flags = CC_RGBINIT | CC_FULLOPEN;
+        if (ChooseColor(&picker)) {
+            wchar_t buf[8];
+            auto c = picker.rgbResult;
+            swprintf_s(buf, L"#%02X%02X%02X", GetRValue(c), GetGValue(c), GetBValue(c));
+            cfg.colors[cfg.pet] = buf;
+        }
+    }
+    void activate(int id) {
+        dirty = true;
+        card.valid = false;
+        if (id >= Pet && id < Pet + 12) {
+            preview.clear();
+            cfg.pet = id - Pet;
+            playing = -1;
+        } else if (id >= Tab && id < Tab + 3) {
+            tab = id - Tab;
+            resetScroll();
+            return;
+        } else if (id >= Group && id < Group + 5) {
+            family = id - Group;
+            resetScroll();
+            return;
+        } else if (id >= SizeChoice && id < SizeChoice + 3)
+            cfg.size = sizes[id - SizeChoice];
+        else if (id >= Pointer && id < Pointer + 3)
+            cfg.pointer = id - Pointer;
+        else if ((id >= Tile && id < Tile + 6) || (id >= ActionId && id < ActionId + 16)) {
+            playing = id >= Tile ? actions[id - Tile] : id - ActionId;
+            started = now();
+            if (playing == 14 && shared)
+                PostMessage(shared->control, playCall, 0, 0);
+            return;
+        } else
+            switch (id) {
+            case Avatar:
+            case Pets:
+                open(Pets);
+                return;
+            case States:
+            case All:
+                open(States);
+                return;
+            case Settings:
+                open(Settings);
+                return;
+            case Close:
+                open(None);
+                return;
+            case Enable:
+                cfg.paused = !cfg.paused;
+                break;
+            case Quit:
+                if (shared)
+                    PostMessage(shared->control, WM_CLOSE, 0, 0);
+                return;
+            case Front:
+                cfg.front = !cfg.front;
+                break;
+            case Everywhere:
+                cfg.everywhere = !cfg.everywhere;
+                break;
+            case Captures:
+                cfg.captures = !cfg.captures;
+                break;
+            case Keep:
+                cfg.pointer = cfg.pointer == Both ? Dot : Both;
+                break;
+            case Clicks:
+                cfg.clicks = !cfg.clicks;
+                break;
+            case Scroll:
+                cfg.scroll = !cfg.scroll;
+                break;
+            case Yarn:
+                cfg.yarn = !cfg.yarn;
+                break;
+            case VolumeKeys:
+                cfg.reactVolume = !cfg.reactVolume;
+                break;
+            case Sounds:
+                cfg.sounds = !cfg.sounds;
+                break;
+            case Startup:
+                cfg.startup = !cfg.startup;
+                break;
+            case Hotkey:
+                cfg.hotkey = (cfg.hotkey + 1) % 4;
+                cfg.keyUnavailable = false;
+                break;
+            case Power:
+                cfg.lowPower = !cfg.lowPower;
+                break;
+            case Icon:
+                cfg.icon = !cfg.icon;
+                break;
+            case Lang:
+            case Lang + 1:
+                cfg.zh = id == Lang;
+                break;
+            case Shading:
+                cfg.shading = !cfg.shading;
+                break;
+            case Original:
+                cfg.colors[cfg.pet].clear();
+                break;
+            case Custom:
+                color();
+                break;
+            case Import:
+            case Export:
+                fileDialog(id == Export);
+                return;
+            default:
+                return;
+            }
+        publish();
+    }
+    void drag(float x) {
+        if (pressed != Volume && pressed != Opacity)
+            return;
+        int min = pressed == Volume ? 0 : 10;
+        int &value = pressed == Volume ? cfg.volume : cfg.opacity;
+        int update = min + int(std::round(std::clamp((x - offsetX - 649) / 243.f, 0.f, 1.f) * (100 - min)));
+        if (value != update) {
+            value = update;
+            publish();
+        }
+    }
+    void wheel(float delta) {
+        card.valid = false;
+        scrollTarget = std::clamp(scrollTarget + delta, 0.f, maxScroll);
+        dirty = true;
+    }
+    void key(int vk) {
+        if (vk == VK_ESCAPE) {
+            if (drawer)
+                open(None);
+            else
+                ShowWindow(hwnd, SW_HIDE);
+            return;
+        }
+        if (vk == VK_TAB && !hits.empty()) {
+            int i = 0, n = int(hits.size());
+            while (i < n && hits[i].id != focus)
+                i++;
+            focus = hits[(i + (GetKeyState(VK_SHIFT) < 0 ? n - 1 : i == n ? 0 : 1)) % n].id;
+            dirty = true;
+            return;
+        }
+        if (vk == VK_SPACE || vk == VK_RETURN)
+            activate(focus);
+        if (vk == VK_UP || vk == VK_DOWN || vk == VK_PRIOR || vk == VK_NEXT)
+            wheel((vk == VK_UP || vk == VK_PRIOR ? -1.f : 1.f) *
+                  (vk == VK_UP || vk == VK_DOWN ? 44.f : 260.f));
+        if ((vk == VK_LEFT || vk == VK_RIGHT) && (focus == Volume || focus == Opacity)) {
+            int &value = focus == Volume ? cfg.volume : cfg.opacity;
+            value = std::clamp(value + (vk == VK_RIGHT ? 1 : -1), focus == Volume ? 0 : 10, 100);
+            publish();
+        }
+    }
+    PointF local(int x, int y) const { return {(x - ox) / scale, (y - oy) / scale}; }
+    LRESULT message(UINT msg, WPARAM wp, LPARAM lp) {
+        PointF pt = local(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+        switch (msg) {
+        case reopen:
+            sync();
+            ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
+            SetForegroundWindow(hwnd);
+            return 0;
+        case refresh:
+            sync();
+            return 0;
+        case stopPanel:
+            done = true;
+            return 0;
+        case WM_CLOSE:
+            preview.clear();
+            ShowWindow(hwnd, SW_HIDE);
+            return 0;
+        case WM_SETTINGCHANGE:
+        case WM_SHOWWINDOW: {
+            BOOL animate = TRUE;
+            SystemParametersInfo(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0);
+            reduced = !animate;
+            lastTick = 0;
+            dirty = true;
+            return 0;
+        }
+        case WM_DPICHANGED: {
+            RECT r = *reinterpret_cast<RECT *>(lp);
+            SetWindowPos(hwnd, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                         SWP_NOACTIVATE | SWP_NOZORDER);
+            return 0;
+        }
+        case WM_GETMINMAXINFO:
+            reinterpret_cast<MINMAXINFO *>(lp)->ptMinTrackSize = {700, 510};
+            return 0;
+        case WM_SIZE:
+            if (wp == SIZE_MINIMIZED)
+                preview.clear();
+            else if (LOWORD(lp) && HIWORD(lp))
+                layout(LOWORD(lp), HIWORD(lp));
+            return 0;
+        case WM_DROPFILES: {
+            HDROP drop = (HDROP)wp;
+            wchar_t path[MAX_PATH]{};
+            DragQueryFile(drop, 0, path, MAX_PATH);
+            DragFinish(drop);
+            load(path);
+            return 0;
+        }
+        case WM_KEYDOWN:
+            key(int(wp));
+            return 0;
+        case WM_MOUSEWHEEL:
+            wheel(-float(GET_WHEEL_DELTA_WPARAM(wp)) * .55f);
+            return 0;
+        case WM_MOUSELEAVE:
+            tracking = false;
+            hover = 0;
+            dirty = true;
+            return 0;
+        case WM_MOUSEMOVE: {
+            if (!tracking) {
+                TRACKMOUSEEVENT ev{sizeof(ev), TME_LEAVE, hwnd, 0};
+                tracking = TrackMouseEvent(&ev) != 0;
+            }
+            int h = find(pt);
+            if (hover != h && !pressed) {
+                hover = h;
+                dirty = true;
+            }
+            if (pressed)
+                drag(pt.X);
+            return 0;
+        }
+        case WM_SETCURSOR:
+            if (LOWORD(lp) == HTCLIENT && hover) {
+                SetCursor(LoadCursor(nullptr, IDC_HAND));
+                return TRUE;
+            }
+            break;
+        case WM_LBUTTONDOWN:
+            focus = 0;
+            pressed = find(pt);
+            dirty = true;
+            if (pressed) {
+                SetCapture(hwnd);
+                drag(pt.X);
+            } else if (pt.Y >= 0 && pt.Y < 78 && pt.X < 540) {
+                ReleaseCapture();
+                SendMessage(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, GetMessagePos());
+            }
+            return 0;
+        case WM_LBUTTONUP: {
+            int id = pressed;
+            drag(pt.X);
+            pressed = 0;
+            ReleaseCapture();
+            if (id && id == find(pt))
+                activate(id);
+            dirty = true;
+            return 0;
+        }
+        case WM_CAPTURECHANGED:
+            pressed = 0;
+            dirty = true;
+            return 0;
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_PAINT: {
+            PAINTSTRUCT ps{};
+            auto dc = BeginPaint(hwnd, &ps);
+            auto r = ps.rcPaint;
+            if (frame.dib)
+                BitBlt(dc, r.left, r.top, r.right - r.left, r.bottom - r.top, frame.dc, r.left, r.top,
+                       SRCCOPY);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        }
+        return DefWindowProc(hwnd, msg, wp, lp);
+    }
+    static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+        auto self = (Window *)GetWindowLongPtr(h, GWLP_USERDATA);
+        if (!self)
+            return DefWindowProc(h, msg, wp, lp);
+        try {
+            return self->message(msg, wp, lp);
+        } catch (...) {
+            self->error = self->done = true;
+            return 0;
+        }
+    }
+    void create(HINSTANCE instance) {
+        WNDCLASS cls{};
+        cls.hInstance = instance;
+        cls.lpfnWndProc = proc;
+        cls.lpszClassName = L"CatCursor.Settings";
+        cls.hIcon = LoadIcon(instance, MAKEINTRESOURCE(101));
+        cls.hCursor = LoadCursor(nullptr, IDC_ARROW);
+        check(RegisterClass(&cls) != 0);
+        UINT dpi = GetDpiForSystem();
+        RECT area{};
+        SystemParametersInfo(SPI_GETWORKAREA, 0, &area, 0);
+        float k = std::min(
+            {dpi / 96.f, (area.right - area.left - 30) / 953.f, (area.bottom - area.top - 66) / 640.f});
+        RECT r{0, 0, LONG(953 * k), LONG(640 * k)};
+        AdjustWindowRectExForDpi(&r, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
+        int w = r.right - r.left, h = r.bottom - r.top;
+        hwnd = CreateWindowEx(WS_EX_ACCEPTFILES, cls.lpszClassName, L"Cat cursor", WS_OVERLAPPEDWINDOW,
+                              (area.left + area.right - w) / 2, (area.top + area.bottom - h) / 2, w, h,
+                              nullptr, nullptr, instance, nullptr);
+        check(hwnd != nullptr);
+        SetWindowLongPtr(hwnd, GWLP_USERDATA, (LONG_PTR)this);
+        GetClientRect(hwnd, &r);
+        layout(r.right, r.bottom);
+    }
+    void run(Shared &data, HINSTANCE instance, bool show) {
+        shared = &data;
+        create(instance);
+        data.window = hwnd;
+        sync();
+        if (show)
+            PostMessage(hwnd, reopen, 0, 0);
+        bool initialized = false;
+        struct FrameTimer {
+            HANDLE handle = CreateWaitableTimerEx(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                                  TIMER_ALL_ACCESS);
+            ~FrameTimer() {
+                if (handle)
+                    CloseHandle(handle);
+            }
+        } tick;
+        while (!done && !data.stopping) {
+            MSG msg;
+            for (int i = 0; i < 64 && PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE); i++) {
+                TranslateMessage(&msg);
+                DispatchMessage(&msg);
+            }
+            if (done)
+                break;
+            DWORD delay = INFINITE;
+            if (IsWindowVisible(hwnd) && !IsIconic(hwnd)) {
+                if (!initialized) {
+                    init(true);
+                    initialized = true;
+                }
+                double t = now();
+                bool live = (!cfg.paused && !reduced) || playing >= 0;
+                if ((dirty || live) && t >= deadline) {
+                    POINT p{};
+                    GetCursorPos(&p);
+                    ScreenToClient(hwnd, &p);
+                    auto area = render(t, local(p.x, p.y));
+                    InvalidateRect(hwnd, &area, FALSE);
+                    UpdateWindow(hwnd);
+                    deadline = t + 1. / ((dirty || playing >= 0 || gaze.moving()) ? 60 : 30);
+                }
+                if (dirty || live)
+                    delay = DWORD(std::max(0., ceil((deadline - now()) * 1000)));
+            }
+            DWORD count = 0;
+            if (tick.handle && delay > 0 && delay != INFINITE) {
+                LARGE_INTEGER due;
+                due.QuadPart = -std::max(1LL, (long long)ceil((deadline - now()) * 1e7));
+                if (SetWaitableTimer(tick.handle, &due, 0, nullptr, nullptr, FALSE)) {
+                    count = 1;
+                    delay = INFINITE;
+                }
+            }
+            check(MsgWaitForMultipleObjectsEx(count, count ? &tick.handle : nullptr, delay, QS_ALLINPUT,
+                                              MWMO_INPUTAVAILABLE) != WAIT_FAILED);
+        }
+        data.window = nullptr;
+        DestroyWindow(hwnd);
+        check(!error);
+    }
+};
+} // namespace ui

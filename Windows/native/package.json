@@ -1,1 +1,1 @@
-{"private":true,"dependencies":{"@napi-rs/canvas":"1.2.1"}}
+{"private":true,"dependencies":{"@napi-rs/canvas":"1.2.1","esbuild":"0.27.4","mpg123-decoder":"1.0.3"}}

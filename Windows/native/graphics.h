@@ -1,92 +1,360 @@
 #pragma once
-#include <wincodec.h>
-#include <wrl/client.h>
-#include <array>
 #include <algorithm>
+#include <array>
 #include <cmath>
-#include <stdexcept>
-using Microsoft::WRL::ComPtr;
-struct Frame {int x,y,w,h,offset,length;};
-static_assert(sizeof(Frame)==24);
-inline void check(bool ok) { if(!ok) throw std::runtime_error("Windows operation failed"); }
-inline void hr(HRESULT result) { check(SUCCEEDED(result)); }
+#include <memory>
+#include <vector>
+#include "motion.h"
+#include <objidl.h>
+namespace Gdiplus {
+using std::max;
+using std::min;
+} // namespace Gdiplus
+#include <gdiplus.h>
 
-struct Bitmap {
-    int id=-1, width=0,height=0,x=0,y=0;
-    double scale=0;
-    HBITMAP image=nullptr;
-    ~Bitmap() {if(image) DeleteObject(image);}
-};
+namespace draw {
+using namespace Gdiplus;
+}
+#include "scan.h"
+namespace draw {
+constexpr float degrees = 57.2957795f;
+inline Color ink(int rgb, int alpha = 255) {
+    return Color((UINT(alpha) << 24) | (rgb & 0xffffff));
+}
 
-// All frames are embedded compressed. Only a bounded set of scaled, premultiplied
-// DIBs is resident in the cache. No full-screen surface or graphics device.
-class Atlas {
-    ComPtr<IWICImagingFactory> factory;
-    const BYTE* bytes=nullptr;
-    std::array<Bitmap,40> cache; // Fits a full sleep loop.
-    unsigned next=0;
-public:
-    void init(){
-        hr(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)));
-        auto res=FindResource(nullptr,MAKEINTRESOURCE(102),RT_RCDATA);
-        check(res!=nullptr);
-        bytes=static_cast<const BYTE*>(LockResource(LoadResource(nullptr,res)));
-        check(bytes!=nullptr);
-    }
-    Bitmap& get(int id,double scale){
-        for(auto& b:cache) if(b.id==id && b.scale==scale) return b;
-        auto& b=cache[next++%cache.size()];
-        const Frame& f=reinterpret_cast<const Frame*>(bytes)[id];
-        ComPtr<IWICStream> stream;
-        hr(factory->CreateStream(&stream));
-        hr(stream->InitializeFromMemory(const_cast<BYTE*>(bytes+f.offset),f.length));
-        ComPtr<IWICBitmapDecoder> decoder;
-        hr(factory->CreateDecoderFromStream(stream.Get(),nullptr,WICDecodeMetadataCacheOnDemand,&decoder));
-        ComPtr<IWICBitmapFrameDecode> png;
-        hr(decoder->GetFrame(0,&png));
-        ComPtr<IWICFormatConverter> rgba;
-        hr(factory->CreateFormatConverter(&rgba));
-        hr(rgba->Initialize(png.Get(),GUID_WICPixelFormat32bppPBGRA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom));
-        b.width=std::max(1,int(std::round(f.w*scale)));
-        b.height=std::max(1,int(std::round(f.h*scale)));
-        b.x=int(std::round(f.x*scale)); b.y=int(std::round(f.y*scale));
-        ComPtr<IWICBitmapScaler> scaled;
-        hr(factory->CreateBitmapScaler(&scaled));
-        hr(scaled->Initialize(rgba.Get(),b.width,b.height,WICBitmapInterpolationModeLinear));
-        BITMAPINFO info{};
-        info.bmiHeader={sizeof(BITMAPINFOHEADER),b.width,-b.height,1,32,BI_RGB};
-        void* pixels=nullptr;
-        if(b.image) DeleteObject(b.image);
-        b.image=CreateDIBSection(nullptr,&info,DIB_RGB_COLORS,&pixels,nullptr,0);
-        check(b.image!=nullptr);
-        hr(scaled->CopyPixels(nullptr,4*b.width,4*b.width*b.height,static_cast<BYTE*>(pixels)));
-        b.id=id;b.scale=scale;
-        return b;
-    }
-};
-struct Layer {
-    HWND hwnd=nullptr;
-    HDC dc=CreateCompatibleDC(nullptr);
-    int last=-1,opacity=0;
-    double zoom=0;
-    POINT pos{};
-    ~Layer(){DeleteDC(dc);}
-    void hide(){if(last!=-1)ShowWindow(hwnd,SW_HIDE);last=-1;}
-    void show(Atlas& atlas,int id,double scale,double x,double y,int alpha=255){
-        auto& b=atlas.get(id,scale);
-        POINT p{LONG(std::round(x))+b.x,LONG(std::round(y))+b.y};
-        if(last==id && zoom==scale && alpha==opacity){
-            if(p.x!=pos.x||p.y!=pos.y)
-                SetWindowPos(hwnd,nullptr,p.x,p.y,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
-        }else{
-            auto old=SelectObject(dc,b.image);
-            SIZE sz{b.width,b.height}; POINT src{};
-            BLENDFUNCTION blend{AC_SRC_OVER,0,BYTE(alpha),AC_SRC_ALPHA};
-            auto ok=UpdateLayeredWindow(hwnd,nullptr,&p,&sz,dc,&src,0,&blend,ULW_ALPHA);
-            SelectObject(dc,old);
-            check(ok!=FALSE);
-            if(last==-1) ShowWindow(hwnd,SW_SHOWNOACTIVATE);
+// A DIB shared between the path renderer, lighting pass and compositor.
+// Persistent per window. No PNG decoding or frame allocation while moving.
+struct Surface {
+    HDC dc = CreateCompatibleDC(nullptr);
+    HBITMAP dib = nullptr;
+    HGDIOBJ old = nullptr;
+    BYTE *pixels = nullptr;
+    int w = 0, h = 0;
+    std::unique_ptr<Bitmap> bitmap;
+    std::unique_ptr<Graphics> canvas;
+    Surface() = default;
+    Surface(const Surface &) = delete;
+    void release() {
+        canvas.reset();
+        bitmap.reset();
+        if (dib) {
+            SelectObject(dc, old);
+            DeleteObject(dib);
+            dib = nullptr;
         }
-        pos=p;last=id;zoom=scale;opacity=alpha;
+    }
+    ~Surface() {
+        release();
+        DeleteDC(dc);
+    }
+    void resize(int width, int height) {
+        if (width == w && height == h)
+            return;
+        release();
+        w = width;
+        h = height;
+        BITMAPINFO info{};
+        info.bmiHeader = {sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB};
+        dib = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, (void **)&pixels, nullptr, 0);
+        check(dc && dib);
+        old = SelectObject(dc, dib);
+        bitmap.reset(new Bitmap(w, h, 4 * w, PixelFormat32bppPARGB, pixels));
+        canvas.reset(Graphics::FromImage(bitmap.get()));
+        check(canvas && canvas->GetLastStatus() == Ok);
+        canvas->SetSmoothingMode(SmoothingModeAntiAlias);
+        canvas->SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+        canvas->SetPixelOffsetMode(PixelOffsetModeHalf);
+    }
+    void flush() { canvas->Flush(FlushIntentionSync); }
+    void save(const std::wstring &file) {
+        flush();
+        CLSID png = {0x557cf406, 0x1a04, 0x11d3, {0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e}};
+        check(bitmap->Save(file.c_str(), &png, nullptr) == Ok);
+    }
+    // Same hard-light blend as Drawing.swift. Preserve alpha on the rim
+    // and interpolate normal-map samples in the original joint coordinate space.
+    void light(const Coverage &mask, const BYTE *rgb, int cols, int rows, PointF start, PointF end) {
+        flush();
+        Matrix mat;
+        canvas->GetTransform(&mat);
+        PointF bounds[] = {start, end};
+        mat.TransformPoints(bounds, 2);
+        float x0 = bounds[0].X, y0 = bounds[0].Y, x1 = bounds[1].X, y1 = bounds[1].Y;
+        if (x1 <= x0 || y1 <= y0)
+            return;
+        float sx = cols / (x1 - x0), sy = rows / (y1 - y0);
+        for (int y = std::max(0, int(y0)); y < std::min(h, int(ceil(y1))); y++) {
+            float fy = std::clamp((y + .5f - y0) * sy - .5f, 0.f, float(rows - 1));
+            int iy = int(fy);
+            fy -= iy;
+            const BYTE *a = rgb + 4 * cols * iy;
+            const BYTE *b = iy + 1 < rows ? a + 4 * cols : a;
+            for (int x = std::max(0, int(x0)); x < std::min(w, int(ceil(x1))); x++) {
+                BYTE *dest = pixels + 4 * (w * y + x);
+                const int coverage = mask.at(x, y);
+                if (!dest[3] || !coverage)
+                    continue;
+                float fx = std::clamp((x + .5f - x0) * sx - .5f, 0.f, float(cols - 1));
+                int ix = int(fx);
+                fx -= ix;
+                int l = ix * 4, r = std::min(ix + 1, cols - 1) * 4;
+                for (int c = 0; c < 3; c++) {
+                    float u = a[l + c] + fx * (a[r + c] - a[l + c]),
+                          v = b[l + c] + fx * (b[r + c] - b[l + c]);
+                    float k = (u + (v - u) * fy) * (2.f / 255);
+                    auto &d = dest[2 - c];
+                    float lit = k <= 1 ? d * k : dest[3] - (dest[3] - d) * (2 - k);
+                    d = BYTE(.5f + d + (lit - d) * (coverage / 255.f));
+                }
+            }
+        }
     }
 };
+
+struct Painter {
+    Scan scan;
+    std::array<Coverage, 16> masks;
+    std::vector<PointF> curves;
+    void fill(Surface &dest, GraphicsPath &path, const Coverage *clip, int color, float opacity,
+              const Gradient *grad = nullptr) {
+        auto &g = *dest.canvas;
+        auto &mask = masks.back();
+        scan.raster(path, g, mask, dest.w, dest.h, clip);
+        if (mask.top >= mask.bottom)
+            return;
+        float matrix[6]{};
+        if (grad) {
+            Matrix m;
+            g.GetTransform(&m);
+            if (m.Invert() != Ok)
+                return;
+            m.GetElements(matrix);
+        }
+        auto src = mask.pixels.data();
+        for (int y = mask.top; y < mask.bottom; ++y) {
+            auto dst = dest.pixels + 4 * (y * dest.w + mask.left);
+            for (int x = mask.left; x < mask.right; x++, src++, dst += 4) {
+                if (!*src)
+                    continue;
+                if (grad)
+                    grad->pixel(dst, (x + .5f) * matrix[0] + (y + .5f) * matrix[2] + matrix[4],
+                                (x + .5f) * matrix[1] + (y + .5f) * matrix[3] + matrix[5], *src);
+                else
+                    blend(dst, color, int(*src * opacity + .5f));
+            }
+        }
+    }
+    void paint(Surface &dest, const double *d, float x, float y, float scale) {
+        auto &g = *dest.canvas;
+        memset(dest.pixels, 0, dest.w * dest.h * 4);
+        auto base = g.Save();
+        g.TranslateTransform(x, y);
+        g.ScaleTransform(scale, scale);
+        GraphicsPath path(FillModeWinding);
+        struct State {
+            GraphicsState state;
+            int depth;
+        };
+        std::vector<State> stack;
+        int depth = 0;
+        auto clip = [&]() -> Coverage * { return depth ? &masks[depth - 1] : nullptr; };
+        PointF current{}, start{};
+        const double *p = d + 5;
+        const double *end = d + int(*d);
+        auto num = [&]() { return float(*p++); };
+        auto point = [&]() { return PointF{num(), num()}; };
+        auto color = [&]() {
+            int rgb = int(*p++);
+            return ink(rgb, int(num() * 255 + .5f));
+        };
+        auto rule = [&]() { path.SetFillMode(num() ? FillModeAlternate : FillModeWinding); };
+        while (p < end) {
+            int opcode = int(*p++);
+            switch (opcode) {
+            case 1:
+                stack.push_back({g.Save(), depth});
+                break;
+            case 2:
+                check(!stack.empty());
+                g.Restore(stack.back().state);
+                depth = stack.back().depth;
+                stack.pop_back();
+                break;
+            case 3: {
+                auto v = point();
+                g.TranslateTransform(v.X, v.Y);
+                break;
+            }
+            case 4: {
+                auto v = point();
+                g.ScaleTransform(v.X, v.Y);
+                break;
+            }
+            case 5:
+                g.RotateTransform(num() * degrees);
+                break;
+            case 6: {
+                Matrix m{num(), num(), num(), num(), num(), num()};
+                g.MultiplyTransform(&m);
+                break;
+            }
+            case 7:
+                path.Reset();
+                path.SetFillMode(FillModeWinding);
+                break;
+            case 8:
+                path.StartFigure();
+                start = current = point();
+                break;
+            case 9: {
+                auto v = point();
+                path.AddLine(current, v);
+                current = v;
+                break;
+            }
+            case 10:
+                path.CloseFigure();
+                current = start;
+                break;
+            case 11:
+            case 12: {
+                // Contours can have 4,000+ quadratics. Batch the native call.
+                curves.clear();
+                curves.push_back(current);
+                for (;;) {
+                    auto a = point(), b = point();
+                    if (opcode == 11) {
+                        curves.emplace_back((current.X + 2 * a.X) / 3, (current.Y + 2 * a.Y) / 3);
+                        curves.emplace_back((b.X + 2 * a.X) / 3, (b.Y + 2 * a.Y) / 3);
+                        current = b;
+                    } else {
+                        curves.push_back(a);
+                        curves.push_back(b);
+                        current = point();
+                    }
+                    curves.push_back(current);
+                    if (p >= end || *p != opcode)
+                        break;
+                    ++p;
+                }
+                path.AddBeziers(curves.data(), int(curves.size()));
+                break;
+            }
+            case 13: {
+                auto c = point();
+                float r = num(), a = num() * degrees, b = num() * degrees, sweep = b - a;
+                bool ccw = num() != 0;
+                if (r <= 0)
+                    break;
+                if (std::abs(sweep) >= 359.999f)
+                    path.AddEllipse(c.X - r, c.Y - r, 2 * r, 2 * r);
+                else {
+                    if (ccw && sweep > 0)
+                        sweep -= 360;
+                    if (!ccw && sweep < 0)
+                        sweep += 360;
+                    path.AddArc(c.X - r, c.Y - r, 2 * r, 2 * r, a, sweep);
+                }
+                path.GetLastPoint(&current);
+                break;
+            }
+            case 14: {
+                auto c = point(), r = point();
+                float a = num() * degrees;
+                GraphicsPath oval;
+                oval.AddEllipse(-r.X, -r.Y, 2 * r.X, 2 * r.Y);
+                Matrix m;
+                m.Translate(c.X, c.Y);
+                m.Rotate(a);
+                oval.Transform(&m);
+                path.AddPath(&oval, FALSE);
+                break;
+            }
+            case 15: {
+                rule();
+                check(depth < 14);
+                scan.raster(path, g, masks[depth], dest.w, dest.h, clip());
+                ++depth;
+                break;
+            }
+            case 16: {
+                rule();
+                int rgb = int(*p++);
+                float alpha = num();
+                fill(dest, path, clip(), rgb, alpha);
+                break;
+            }
+            case 17: {
+                float width = num();
+                Pen pen(color(), width);
+                pen.SetLineJoin(LineJoinRound);
+                pen.SetLineCap(LineCapRound, LineCapRound, DashCapRound);
+                g.DrawPath(&pen, &path);
+                dest.flush();
+                break;
+            }
+            case 18: {
+                RectF r{num(), num(), num(), num()};
+                path.AddRectangle(r);
+                break;
+            }
+            case 19: {
+                auto c = point();
+                float r = num(), alpha = num();
+                double stops[] = {0, 0, alpha, 1, 0, 0};
+                Gradient shadow(c, 0, c, r, stops, 2);
+                GraphicsPath disk;
+                disk.AddEllipse(c.X - r, c.Y - r, r * 2, r * 2);
+                fill(dest, disk, clip(), 0, 1, &shadow);
+                break;
+            }
+            case 20: {
+                auto a = point();
+                float inner = num();
+                auto b = point();
+                float outer = num();
+                int n = int(num());
+                check(n >= 2 && n <= 32);
+                Gradient grad(a, inner, b, outer, p, n);
+                p += n * 3;
+                fill(dest, path, clip(), 0, 1, &grad);
+                break;
+            }
+            case 21: {
+                auto a = point(), size = point();
+                int cols = int(num()), rows = int(num());
+                int slots = (cols * rows + 1) / 2;
+                check(cols > 0 && rows > 0 && slots <= end - p);
+                check(depth > 0);
+                dest.light(*clip(), (const BYTE *)p, cols, rows, a, PointF(a.X + size.X, a.Y + size.Y));
+                p += slots;
+                break;
+            }
+            default:
+                throw std::runtime_error("Unknown motion command");
+            }
+        }
+        check(p == end && stack.empty());
+        g.Restore(base);
+        dest.flush();
+    }
+};
+struct Layer : Surface {
+    HWND hwnd = nullptr;
+    bool visible = false;
+    void hide() {
+        if (visible)
+            ShowWindow(hwnd, SW_HIDE);
+        visible = false;
+    }
+    void show(double x, double y, int opacity = 255) {
+        POINT pos{LONG(std::round(x)), LONG(std::round(y))}, src{};
+        SIZE size{w, h};
+        BLENDFUNCTION blend{AC_SRC_OVER, 0, BYTE(opacity), AC_SRC_ALPHA};
+        check(UpdateLayeredWindow(hwnd, nullptr, &pos, &size, dc, &src, 0, &blend, ULW_ALPHA) != FALSE);
+        if (!visible)
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        visible = true;
+    }
+};
+} // namespace draw
