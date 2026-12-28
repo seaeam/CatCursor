@@ -286,6 +286,16 @@ extension App {
         shading: false, color: "", detail: 4, debug: true)
       Drawing.render(paths, in: g)
     }
+    sheet("expressions", columns: 6, rows: Pet.all.count, cell: CGSize(width: 188, height: 152)) {
+      g, row, col in
+      let heading = [-0.5, 0.5, 0, 0.5, 1, -0.5][col] * Double.pi
+      let paths = try! rig.sample(
+        coat: Pet.all[row].key, clip: col < 2 ? "run" : "spinFall",
+        phase: col < 2 ? 0.25 : 0.68, facing: 0, shading: true, color: "", detail: 3, yaw: heading)
+      g.translateBy(x: 94, y: 110)
+      g.scaleBy(x: 1.16, y: 1.16)
+      Drawing.render(paths, in: g)
+    }
     for lit in [true, false] {
       sheet(
         lit ? "directions" : "flat", columns: 8, rows: Pet.all.count,

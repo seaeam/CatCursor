@@ -304,3 +304,42 @@ test('the seated preview follows the pointer independently of head rotation and 
         assert.deepEqual(neutral(),before);
     }
 });
+
+test('profile gait keeps the near eye visible and a fall draws both spirals from eight headings', () => {
+    // Observe emitted strokes, including the rig's depth test, rather than
+    // just checking whether the animation requested the dizzy expression.
+    const paths = vm.runInContext('samplePaths', world);
+    const methods = ['beginPath','lineTo','stroke','ellipse'];
+    let lines, spirals, eyes;
+    for (const name of methods) {
+        const original = paths[name];
+        paths[name] = function(...args) {
+            if (name==='beginPath') lines = 0;
+            if (name==='lineTo') lines++;
+            if (name==='stroke' && this.globalAlpha>.75) {
+                if (lines===30 || lines===44) spirals++;
+                if (lines===25 || lines===39) eyes++;
+            }
+            if (name==='ellipse' && args[2]===4.1 && this.globalAlpha>.75) eyes++;
+            return original.apply(this,args);
+        };
+    }
+    try {
+        const pets = Object.keys(world.CatRig.COATS);
+        assert.equal(pets.length, 12);
+        for (const pet of pets) for (const lit of [false,true]) {
+            for (let bearing=0; bearing<8; ++bearing) {
+                spirals = 0;
+                world.samplePet(pet,'spinFall',.68,0,lit,'',lit?4:2,1,bearing*Math.PI/4);
+                assert.ok(spirals>=2,pet+' fall '+bearing+' lit='+lit+' spirals='+spirals);
+            }
+            for (const side of [-1,1]) for (const clip of ['walk','run']) {
+                eyes = 0;
+                world.samplePet(pet,clip,.25,0,lit,'',lit?4:2,1,side*Math.PI/2);
+                assert.ok(eyes>=1,pet+' '+clip+' side='+side+' lit='+lit);
+            }
+        }
+    } finally {
+        for (const name of methods) delete paths[name];
+    }
+});

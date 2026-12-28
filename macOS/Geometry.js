@@ -231,7 +231,7 @@ function updatePet(now,dt,x,y,width,height,coat,size,action,dx,dy,pixelRatio=1,l
     petPaths.data[3] = +(p.state==='sleep' && !yarn && !preview && !transition);
     petPaths.data[4] = +(p.state==='purr360');
     const left = 150-petPaths.data[1], top = 190-petPaths.data[2];
-    appearance.draw(petPaths,p.pose,{x:left+p.x,y:top+p.y,scale:p.scale,
+    appearance.draw(petPaths,p.pose,{state:p.state,x:left+p.x,y:top+p.y,scale:p.scale,
         view:[left,top,width+left,height+top]});
     yarnPaths.start(0,0);
     if (yarn) drawYarn(p,dt,now);

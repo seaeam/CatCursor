@@ -393,7 +393,37 @@ const appearance = (() => {
     for (const [key, fur] of [['crab', '#F15F41'], ['spider', '#302542']]) {
         rig.addAnimal(key, {pose: bubbleLetters, word: 'PEEP', coats: {[key]: {fur}}});
     }
+    // Keep the controller's world-space heading and paw targets intact.
+    // Only turn the neck for side views. A pet running directly away still
+    // shows its back, with no eyes drawn through its ears or skull.
+    function visiblePose(pose, state) {
+        const smooth=(a,b,t)=>{
+            const k=Math.max(0,Math.min(1,(t-a)/(b-a)));
+            return k*k*(3-2*k);
+        };
+        if (state==='spinFall' && pose.eyes.dizzy>0) {
+            // The clip turns three times. Remove only the incoming bearing
+            // during the landing, preserving the roll, recoil and recovery.
+            const phase=pose.eyes.phase/(6*Math.PI);
+            const weight=smooth(.4,.59,phase)*(1-smooth(.815,.9,phase));
+            if (!weight) return pose;
+            const spin=CatClips.clips.spinFall.pose(phase,0).root.yaw;
+            const offset=pose.root.yaw-spin;
+            const bearing=offset-2*Math.PI*Math.floor((offset+Math.PI-1e-6)/(2*Math.PI));
+            const yaw=pose.root.yaw-weight*(bearing-.22*Math.sin(bearing));
+            return {...pose,root:{...pose.root,yaw}};
+        }
+        if (!['walk','run','idle','stretch','pawLeft','pawRight','pawBoth','loading'].includes(state)) return pose;
+        const heading=pose.root.yaw+pose.head.yaw;
+        const turn=.50*Math.sin(heading)*smooth(.18,.96,1-Math.cos(heading));
+        if (rig.coat==='crab' || rig.coat==='spider') {
+            return {...pose,root:{...pose.root,yaw:pose.root.yaw-turn}};
+        }
+        return {...pose,head:{...pose.head,yaw:pose.head.yaw-turn}};
+    }
+
     function draw(ctx, pose, options) {
+        pose=visiblePose(pose,options.state);
         const m = rig.solve(pose);
         if (!['crab', 'spider'].includes(rig.coat)) {
             // Project soft contact shadows from each joint onto the floor.
@@ -414,8 +444,19 @@ const appearance = (() => {
                 }
                 ctx.restore();
             }
-            return rig.draw(ctx, pose, {...options, shadow:false,light:shaded,
+            // Orbit above the raised paws instead of across the muzzle.
+            const stars=pose.fx.stars>.01;
+            rig.draw(ctx, pose, {...options, shadow:false,light:shaded,fx:!stars,
                 rim:!['panda','fox'].includes(rig.coat) && (!shaded || ctx.pixelRatio>3)});
+            if (stars) {
+                ctx.save();
+                ctx.translate(options.x || 0,options.y || 0);
+                ctx.scale(options.scale,options.scale);
+                const head={...m.head,y:m.head.y+16};
+                rig.drawFx(ctx,pose,{},Object.assign(Object.create(m),{head}));
+                ctx.restore();
+            }
+            return;
         }
         const crab = rig.coat === 'crab';
         const ink = '#25172C', white = '#FFF9F1', fur = coats[rig.coat].fur;
@@ -526,19 +567,37 @@ const appearance = (() => {
                     ctx.globalAlpha*=depth;
                     if (!crab) spot(ctx,x+side*6,y-5,2,2,ink);
                     const open=clamp(eyes.open,0,1);
-                    if (open<.25 || eyes.happy>.5) {
+                    if (eyes.dizzy>.5) {
+                        spot(ctx,x,y,5.5,5.9,white);
+                        ctx.beginPath();
+                        for (let j=0;j<=30;j++) {
+                            const a=(j/30*4.3*Math.PI+eyes.phase)*side;
+                            const radius=.25+4.15*j/30;
+                            const px=x+Math.cos(a)*radius, py=y+Math.sin(a)*radius;
+                            if (j) ctx.lineTo(px,py);
+                            else ctx.moveTo(px,py);
+                        }
+                        ctx.strokeStyle=ink;
+                        ctx.lineWidth=1.25;
+                        ctx.stroke();
+                    } else if (open<.25 || eyes.happy>.5) {
                         line(x-3.5,y,x,y+3,x+3.5,y,1.55,crab ? ink : white);
                     } else {
                         spot(ctx,x,y,5.3,5.9*open,white);
-                        spot(ctx,x+eyes.lookX*.9,y,4.1,4.6*open,ink);
-                        spot(ctx,x-1.4,y-2*open,1.2,1.45*open,white);
+                        const dx=(eyes.focus?.x ?? eyes.lookX)*1.1;
+                        const dy=(eyes.focus?.y ?? eyes.lookY)*1.1*open;
+                        spot(ctx,x+dx,y+dy,4.1,4.6*open,ink);
+                        spot(ctx,x+dx-1.4,y+dy-2*open,1.2,1.45*open,white);
                     }
                     ctx.restore();
                 }
             }
         }
         ctx.globalAlpha*=depth;
-        line(faceX-4,5,faceX,10+pose.mouth.open*6,faceX+4,5,1.4,crab ? ink : white);
+        if (eyes.dizzy>.5) {
+            line(faceX-4,6,faceX-2,3,faceX,6,1.4,crab ? ink : white);
+            line(faceX,6,faceX+2,9,faceX+4,6,1.4,crab ? ink : white);
+        } else line(faceX-4,5,faceX,10+pose.mouth.open*6,faceX+4,5,1.4,crab ? ink : white);
         ctx.restore();
         if (pose.spinner.alpha > .1) {
             ctx.beginPath();
@@ -635,6 +694,6 @@ function samplePet(coat, clip, phase, facing, light, color, ratio, transition=1,
     }
     samplePaths.start(0, 0);
     samplePaths.pixelRatio = ratio;
-    appearance.draw(samplePaths, pose, {scale: debug ? 1 : CatRig.ANIMALS[CatRig.animal].scale, debug});
+    appearance.draw(samplePaths, pose, {state:clip,scale: debug ? 1 : CatRig.ANIMALS[CatRig.animal].scale, debug});
     return samplePaths.finish();
 }
