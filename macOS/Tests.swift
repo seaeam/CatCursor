@@ -486,14 +486,16 @@ extension App {
     let window = makeSettingsWindow()
     settings = window
     window.setContentSize(Preferences.size)
-    // Hosted Macs can lack a Metal display device. Hidden windows drop
-    // sendEvent, so hit-test the real control and route the drag to its view.
+    // On a headless Mac, spinning the run loop commits a Metal transaction
+    // even for hidden windows. Lay out and hit-test synchronously instead.
     let offscreen = args.contains("--offscreen")
     if !offscreen { window.makeKeyAndOrderFront(nil) }
     func settle(_ t: TimeInterval) {
-      if offscreen { window.contentView?.superview?.layoutSubtreeIfNeeded() }
-      RunLoop.current.run(until: Date(timeIntervalSinceNow: t))
-      if offscreen { window.contentView?.superview?.layoutSubtreeIfNeeded() }
+      if offscreen {
+        window.contentView?.superview?.layoutSubtreeIfNeeded()
+      } else {
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: t))
+      }
     }
     func send(_ type: NSEvent.EventType, _ point: NSPoint, to slider: SliderTracking.Track) {
       let event = NSEvent.mouseEvent(
@@ -534,6 +536,7 @@ extension App {
     }
     func check(_ key: String) {
       guard let slider = track(in: window.contentView!), !slider.mouseDownCanMoveWindow else {
+        print("Missing or movable slider", key)
         exit(1)
       }
       slider.scrollToVisible(slider.bounds)
