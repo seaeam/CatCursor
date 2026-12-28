@@ -52,7 +52,7 @@ jobs:
           app="dist/test-app/猫猫光标.app/Contents/MacOS/CatCursor"
           mkdir -p dist/test-images
           CAT_TEST_SETTINGS="$PWD/dist/test-images" "$app" --self-test --all-poses
-          "$app" --self-test --test-controls
+          "$app" --self-test --test-controls --offscreen
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: package-macOS

@@ -486,16 +486,37 @@ extension App {
     let window = makeSettingsWindow()
     settings = window
     window.setContentSize(Preferences.size)
-    window.makeKeyAndOrderFront(nil)
+    // Hosted Macs can lack a Metal display device. Hidden windows drop
+    // sendEvent, so hit-test the real control and route the drag to its view.
+    let offscreen = args.contains("--offscreen")
+    if !offscreen { window.makeKeyAndOrderFront(nil) }
     func settle(_ t: TimeInterval) {
+      if offscreen { window.contentView?.superview?.layoutSubtreeIfNeeded() }
       RunLoop.current.run(until: Date(timeIntervalSinceNow: t))
+      if offscreen { window.contentView?.superview?.layoutSubtreeIfNeeded() }
     }
-    func send(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) {
+    func send(_ type: NSEvent.EventType, _ point: NSPoint, to slider: SliderTracking.Track) {
       let event = NSEvent.mouseEvent(
-        with: type, location: NSPoint(x: x, y: 640 - y), modifierFlags: [],
+        with: type, location: point, modifierFlags: [],
         timestamp: now, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
         clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!
-      window.sendEvent(event)
+      if offscreen {
+        switch type {
+        case .leftMouseDown:
+          guard let root = window.contentView, let parent = root.superview,
+            root.hitTest(parent.convert(point, from: nil)) === slider
+          else {
+            print("Control obscured at", point)
+            exit(1)
+          }
+          slider.mouseDown(with: event)
+        case .leftMouseDragged: slider.mouseDragged(with: event)
+        case .leftMouseUp: slider.mouseUp(with: event)
+        default: exit(1)
+        }
+      } else {
+        window.sendEvent(event)
+      }
       settle(0.03)
     }
     settle(0.18)
@@ -520,7 +541,7 @@ extension App {
       func drag(_ event: NSEvent.EventType, _ fraction: CGFloat) {
         let point = slider.convert(
           NSPoint(x: 12 + fraction * (slider.bounds.width - 24), y: slider.bounds.midY), to: nil)
-        send(event, point.x, 640 - point.y)
+        send(event, point, to: slider)
       }
       drag(.leftMouseDown, key == "opacity" ? 1 : 0.6)
       drag(.leftMouseDragged, 0.1)
