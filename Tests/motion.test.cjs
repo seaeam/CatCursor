@@ -1,0 +1,306 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+// Run the shipped rig and path encoder, including their actual timing and gesture thresholds.
+const world = vm.createContext({});
+for (const file of ['macOS/animals.js','Resources/yarn.js','macOS/Geometry.js','macOS/Appearance.js']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname,'..',file),'utf8'),world,{filename:file});
+}
+const inspect = vm.runInContext('() => ({state:cat.state,preview:preview?.name,yarn:!!yarn})',world);
+const clips = {
+    idle:[32,4], walk:[16,.72], run:[12,.44], sit:[32,4], loading:[32,3.2],
+    lieDown:[32,2.1], sleep:[32,3.6], wake:[42,2.8], pawLeft:[16,.42],
+    pawRight:[16,.42], pawBoth:[20,.52], spinFall:[48,3.6], purr360:[40,2.6],
+    stretch:[24,2.8], meow:[28,1.1], roll:[24,.64]
+};
+function frame(ms,{x=400, action='', dy=0, dt=1/30, loading=false, coat='black'}={}) {
+    const a = world.updatePet(ms,dt,x,400,1200,800,coat,.95,action,0,dy,2,loading);
+    assert.ok(a[0]>5);
+    return inspect();
+}
+function sequence(count,inputs) {
+    world.reset();
+    return Array.from({length:count},(_,i)=>frame(i*1000/30,inputs(i)).state);
+}
+
+test('all 16 animation clips use the reference frame counts and finish at the clip duration',()=>{
+    for (const [name,[count,duration]] of Object.entries(clips)) {
+        const c = world.CatClips.clips[name];
+        assert.deepEqual([c.frames,c.duration],[count,duration],name);
+        world.reset();
+        frame(0,{action:'preview:'+name});
+        for(let i=0;i<count;i++){
+            assert.equal(frame(1000*duration*i/count).preview,name);
+            const a=world.ballFrame();
+            assert.equal(a[0],5);
+        }
+        assert.equal(frame(1000*duration).preview,undefined);
+    }
+    frame(4500,{action:'preview:walk'});
+    assert.equal(frame(4550,{x:415}).preview,undefined);
+});
+test('walking, running, rest and a small movement to wake',()=>{
+    for(const [stride,state] of [[3,'walk'],[10,'run']]){
+        assert.ok(sequence(25,i=>({x:400+i*stride})).includes(state));
+    }
+    const rest=sequence(285,i=>({x:400+(i>=180?9:0)}));
+    assert.deepEqual([...new Set(rest)].slice(0,5),['idle','sit','lieDown','sleep','wake']);
+});
+test('clicks and volume trigger the corresponding animation, wheel finishes rolling',()=>{
+    for(const [action,expected] of Object.entries({
+        left:'pawLeft', right:'pawRight', both:'pawBoth', up:'meow', down:'meow', scroll:'roll'
+    })){
+        const states=sequence(42,i=>i===3?{action,dy:120}:{});
+        assert.ok(states.includes(expected),action);
+        assert.notEqual(states.at(-1),expected);
+    }
+});
+test('loading, hold without yarn, and yarn release have independent lifetimes',()=>{
+    assert.ok(sequence(45,()=>({loading:true})).includes('loading'));
+    for(const action of ['hold','drag']){
+        world.reset();
+        frame(0);
+        for(let i=1;i<=20;i++) {
+            const f=frame(i*30,{action});
+            assert.equal(f.state,'stretch');
+            assert.equal(f.yarn,action==='drag');
+        }
+        frame(630,{action:'drop'});
+        assert.equal(frame(700).yarn,action==='drag');
+        assert.equal(frame(1530).yarn,false);
+    }
+});
+test('a busy cursor wakes a sleeping pet without movement and clears automatically',()=>{
+    const spinner=vm.runInContext('() => displayed.pose.spinner',world);
+    world.reset();
+    for(let i=0;i<55;i++){
+        assert.notEqual(frame(i*100,{dt:.1}).state,'loading');
+        assert.equal(spinner().alpha,0);
+    }
+    assert.equal(inspect().state,'sleep');
+    assert.equal(frame(5500,{dt:.1,loading:true}).state,'loading');
+    const phase=spinner().phase;
+    for(let i=1;i<=30;i++)frame(5500+i*1000/30,{loading:true});
+    assert.ok(spinner().alpha>.95);
+    assert.notEqual(spinner().phase,phase);
+    for(let i=1;i<=15;i++)frame(6500+i*1000/30,{loading:true,x:400+i*4});
+    assert.ok(spinner().alpha>.95,'movement should not dismiss a busy cursor');
+    for(let i=1;i<=60;i++) {
+        assert.notEqual(frame(7000+i*100,{dt:.1,x:460}).state,'loading');
+    }
+    assert.equal(spinner().alpha,0);
+    assert.equal(inspect().state,'sleep');
+});
+test('a new busy cursor interrupts the current preview and clears on recovery',()=>{
+    world.reset();
+    frame(0,{action:'preview:idle'});
+    assert.equal(frame(100,{loading:true}).preview,undefined);
+    assert.equal(frame(300,{loading:true,action:'preview:sleep'}).state,'loading');
+    assert.equal(inspect().preview,undefined);
+    assert.notEqual(frame(360).state,'loading');
+});
+test('small and large shakes turn and tumble, then return to following',()=>{
+    for (const [amp,period,expected] of [[20,6,'purr360'],[100,3,'spinFall']]){
+        const states=sequence(135,i=>({x:400+amp*Math.sin(Math.min(i,24)*Math.PI/period)}));
+        assert.ok(states.includes(expected),expected);
+        assert.notEqual(states.at(-1),expected);
+    }
+});
+test('10 Hz sleep keeps the 20 Hz motion clock and Z phase',()=>{
+    function paths(hz){
+        world.reset();
+        for(let i=0;i<150;i++)frame(i*1000/30);
+        for(let i=1;i<=hz;i++){
+            const a=world.updatePet(5000+i*1000/hz,1/hz,400,400,1200,800,'black',.95,'',0,0,2);
+            assert.equal(a[3],1);
+            if(i===hz)return Array.from(a.subarray(0,a[0]));
+        }
+    }
+    assert.deepEqual(paths(10),paths(20));
+});
+
+// Compare the projected joints at the actual draw boundary, including the fraction
+// of a point carried inside the rounded native window origin.
+function joints({pose,x,y,scale}) {
+    const model=world.CatRig.solve(pose);
+    const feet=['legFL','legFR','legBL','legBR'].map(k=>model[k].foot);
+    return [...model.tail,...feet,model.head,model.pelvis,model.chest].map(v=>{
+        const q=world.CatRig.project(v);
+        return [x+q.x*scale,y+q.y*scale];
+    });
+}
+function trajectory(t) {
+    const step=(start,duration)=>Math.max(0,Math.min(duration,t-start));
+    const slow=step(.2,.8), dash=step(1,.5), turn=step(1.5,.7);
+    return [400+76*slow+450*dash-360*turn,400+18*dash-45*turn];
+}
+test('coalesced samples preserve the rig’s tail and paws through acceleration, reversal and rest',t=>{
+    const draw=world.CatRig.draw;
+    t.after(()=>{ world.CatRig.draw=draw; });
+    let rendered;
+    world.CatRig.draw=(ctx,pose,opts)=>{
+        const x=opts.x+ctx.data[1]-150, y=opts.y+ctx.data[2]-190;
+        assert.ok(Math.abs(opts.view[0]-opts.x+x)<1e-8);
+        assert.ok(Math.abs(opts.view[1]-opts.y+y)<1e-8);
+        rendered={pose,x,y,scale:opts.scale};
+    };
+    for(const hz of [30,60,120]){
+        world.reset();
+        const model=world.CatController.create({x:400,y:400,scale:.95});
+        model.setBounds(1200,800);
+        const states=new Set();
+        let last;
+        for(let i=0;i<=4*hz;i++) {
+            // Four OS events per frame. The global cursor may be ahead of the queue.
+            let moving=false;
+            for(let k=i===0?0:3;k>=0;k--){
+                const time=(i-k/4)/hz;
+                const [x,y]=trajectory(time);
+                if(last && last[0]===x && last[1]===y)continue;
+                model.pointerMove(x,y,time*1000);
+                if(i){
+                    world.movePointer(x,y,time*1000);
+                    moving=true;
+                }
+                last=[x,y];
+            }
+            const ms=1000*i/hz, dt=1/hz;
+            const expected=model.update(dt,ms);
+            states.add(expected.state);
+            const [x,y]=trajectory((i+(moving ? .2 : 0))/hz);
+            world.updatePet(ms,dt,x,y,1200,800,'black',.95,'',0,0,2);
+            const actual=joints(rendered);
+            assert.equal(actual.length,20);
+            for(const [k,[a,b]] of joints(expected).entries()){
+                const [u,v]=actual[k];
+                assert.ok(Math.hypot(a-u,b-v)<1e-6,`${hz} Hz frame ${i} joint ${k}`);
+            }
+        }
+        assert.deepEqual([...states],['idle','walk','run','sit']);
+    }
+});
+test('starting, replacing, cancelling and finishing previews do not snap the joints',()=>{
+    const sample=vm.runInContext('() => displayed',world);
+    const maxDelta=(a,b)=>{
+        const next=joints(b);
+        return Math.max(...joints(a).map(([x,y],i)=>Math.hypot(x-next[i][0],y-next[i][1])));
+    };
+    world.reset();
+    frame(0,{x:599});
+    for(const [ms,x,action] of [[16,599,'preview:sit'],[216,599,'preview:run'],[420,610,'']]){
+        const before=sample();
+        frame(ms,{x,action});
+        assert.ok(maxDelta(before,sample())<1e-6,action);
+        frame(ms+190,{x});
+    }
+    frame(650,{x:599,action:'preview:walk'});
+    frame(950,{x:599});
+    const mid=sample();
+    frame(951,{x:601});
+    assert.ok(maxDelta(mid,sample())<1,'small jitter must not flip the heading');
+    frame(1369,{x:601});
+    const last=sample();
+    frame(1370,{x:601});
+    assert.ok(maxDelta(last,sample())<1e-6);
+    frame(1640,{x:601});
+    assert.equal(vm.runInContext('transition',world),null);
+});
+test('trackpad events accumulate between frames without advancing the animation clock',()=>{
+    world.reset();
+    frame(0);
+    for(let i=1;i<=8;i++)world.scrollPointer(0,15,i*2);
+    assert.equal(inspect().state,'idle');
+    assert.equal(frame(17).state,'roll');
+    for(let i=2;i<100;i++)frame(i*1000/60,{dt:1/60});
+    assert.notEqual(inspect().state,'roll');
+});
+
+test('all settings thumbnails draw from a cold start, including the call bubble', () => {
+    for (const key of Object.keys(world.CatRig.COATS)) {
+        const preview = vm.createContext({});
+        for (const file of ['animals', 'Geometry', 'Appearance']) {
+            vm.runInContext(fs.readFileSync(path.join(__dirname, '../macOS', file + '.js'), 'utf8'), preview);
+        }
+        for (const clip of ['meow', ...Object.keys(clips)]) {
+            const data = preview.samplePet(key, clip, .43, 1, true, '', 1.5);
+            assert.ok(data[0] > 5 && data.subarray(0, data[0]).every(Number.isFinite), key + ' ' + clip);
+        }
+    }
+});
+
+test('changing colour and shading can be undone without leaking into other presets', () => {
+    const sample = (coat, shading, color) => {
+        const data = world.samplePet(coat, 'sit', .76, 0, shading, color, 4);
+        return data.slice(0, data[0]);
+    };
+    const black = sample('black', true, '');
+    assert.notDeepEqual(sample('black', false, ''), black);
+    assert.ok(sample('black', true, '#3366FF').includes(0x3366ff));
+    sample('panda', true, '#773311');
+    assert.deepEqual(sample('black', true, ''), black);
+});
+
+test('walk frame 3 matches measured landmarks on the eight public skeletons', () => {
+    // Playground sprite sheet, Show bones, facing down left, frame 3/16.
+    // Screen coordinates in the same 400 x 370 crop, without desktop sizing.
+    const anchors = {
+        black:     [[147,196],[166,243],[236,229],[173,110],[121,93],[253,69]],
+        orange:    [[147,196],[166,243],[236,229],[173,110],[121,93],[253,69]],
+        dog:       [[147,196],[166,243],[236,229],[211,239],[97,201],[261,129]],
+        pug:       [[147,204],[166,251],[236,238],[205,213],[89,174],[246,224]],
+        dachshund: [[129,230],[149,278],[252,251],[186,280],[91,248],[303,133]],
+        golden:    [[146,196],[166,243],[237,230],[216,244],[94,203],[336,192]],
+        hamster:   [[157,229],[180,257],[221,253],[194,196],[122,172],[275,242]],
+        rabbit:    [[160,210],[180,252],[221,251],[202,100],[175,89],[268,260]]
+    };
+    const rig = world.CatRig;
+    for (const [key, points] of Object.entries(anchors)) {
+        world.samplePet(key,'walk',2/16,0,false,'',4);
+        const pose = world.CatClips.clips.walk.pose(2/16,-Math.PI/4);
+        pose.root.yaw -= Math.PI/4;
+        const m = rig.solve(pose);
+        const bones = [m.head,m.chest,m.pelvis,m.earL.tip,m.earR.tip,m.tail.at(-1)];
+        for (const [i,[x,y]] of points.entries()) {
+            const p = rig.project(bones[i]);
+            const tolerance = 1.5;
+            assert.ok(Math.hypot(p.x*3.01+199-x,p.y*3.01+316-y)<tolerance, key+' joint '+i);
+        }
+    }
+});
+
+test('every pet turns through eight headings with flat, lit and custom coats', () => {
+    for (const key of Object.keys(world.CatRig.COATS)) {
+        for (const [lit,color] of [[false,''], [true,''], [true,'#713B8C']]) {
+            for(let i=0;i<8;i++) {
+                const p=world.samplePet(key,'walk',2/16,0,lit,color,2,1,i*Math.PI/4);
+                assert.ok(p[0]>5 && p.subarray(0,p[0]).every(Number.isFinite),key+' angle '+i);
+                if (color) assert.ok(p.subarray(0,p[0]).includes(0x713b8c),key+' custom fur');
+            }
+        }
+    }
+});
+
+test('the seated preview follows the pointer independently of head rotation and thumbnails',()=>{
+    const view=(key,x,y,yaw,pitch,clip='sit',transition=1)=>{
+        const data=world.samplePet(key,clip,.75,0,true,'',4,transition,-Math.PI/4,false,
+                                   x,y,yaw,pitch,true);
+        const frame=data.slice(0,data[0]);
+        assert.ok(frame.length>5 && frame.every(Number.isFinite),key);
+        return frame;
+    };
+    for(const key of ['black','orange','fox','panda']){
+        const neutral=()=> {
+            const data=world.samplePet(key,'sit',.75,0,true,'',4);
+            return data.slice(0,data[0]);
+        };
+        const before=neutral();
+        assert.notDeepEqual(view(key,-1,0,0,0),view(key,1,0,0,0));
+        assert.notDeepEqual(view(key,0,1,0,0),view(key,0,-1,0,0));
+        assert.notDeepEqual(view(key,0,0,-1,0),view(key,0,0,1,0));
+        view(key,.8,.6,.8,.6,'pawLeft',.4);
+        assert.deepEqual(neutral(),before);
+    }
+});
