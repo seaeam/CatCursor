@@ -481,11 +481,16 @@ extension App {
     guard let suite = testSuite else { exit(1) }
     defaults.set("en", forKey: "language")
     defaults.set(0.6, forKey: "soundVolume")
-    preferences.drawer = .settings
+    defaults.set(1.0, forKey: "opacity")
     preferences.tab = .general
-    let window = makeSettingsWindow()
-    settings = window
-    window.setContentSize(Preferences.size)
+    func makeWindow(_ drawer: Drawer) -> SettingsWindow {
+      preferences.drawer = drawer
+      let window = makeSettingsWindow()
+      settings = window
+      window.setContentSize(Preferences.size)
+      return window
+    }
+    var window = makeWindow(.settings)
     // On a headless Mac, spinning the run loop commits a Metal transaction
     // even for hidden windows. Lay out and hit-test synchronously instead.
     let offscreen = args.contains("--offscreen")
@@ -522,11 +527,6 @@ extension App {
       settle(0.03)
     }
     settle(0.18)
-    let origin = window.frame.origin
-    guard !window.isMovableByWindowBackground else {
-      print("Background intercepts controls")
-      exit(1)
-    }
     func track(in parent: NSView) -> SliderTracking.Track? {
       if let slider = parent as? SliderTracking.Track { return slider }
       for child in parent.subviews {
@@ -535,8 +535,12 @@ extension App {
       return nil
     }
     func check(_ key: String) {
-      guard let slider = track(in: window.contentView!), !slider.mouseDownCanMoveWindow else {
-        print("Missing or movable slider", key)
+      let origin = window.frame.origin
+      let minimum: Double = key == "opacity" ? 0.1 : 0
+      guard let slider = track(in: window.contentView!), slider.slider?.minimum == minimum,
+        !slider.mouseDownCanMoveWindow, !window.isMovableByWindowBackground
+      else {
+        print("Missing, misbound or movable slider", key)
         exit(1)
       }
       slider.scrollToVisible(slider.bounds)
@@ -553,14 +557,21 @@ extension App {
       drag(.leftMouseUp, 0.9)
       let hi = defaults.double(forKey: key)
       print(key, "drag", lo, hi, "window stationary", window.frame.origin == origin)
-      let minimum: Double = key == "opacity" ? 0.1 : 0
       guard abs(lo - (minimum + 0.1 * (1 - minimum))) < 0.015,
         abs(hi - (minimum + 0.9 * (1 - minimum))) < 0.015,
         window.frame.origin == origin
       else { exit(1) }
     }
     check("soundVolume")
-    preferences.drawer = .pets
+    if offscreen {
+      // Without a run-loop turn SwiftUI can keep the outgoing drawer mounted.
+      // Start with the pet panel already selected, like the snapshot tests.
+      window.delegate = nil
+      window.close()
+      window = makeWindow(.pets)
+    } else {
+      preferences.drawer = .pets
+    }
     settle(0.25)
     check("opacity")
     window.close()
