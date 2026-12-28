@@ -16,7 +16,7 @@ CatCursor 是一只跟着鼠标跑的桌面猫，支持 macOS 和 Windows。慢�
 
 ### macOS 14 及以上
 
-解压安装包，把「猫猫光标.app」拖到「应用程序」里，双击打开。Apple 芯片机型用 `CatCursor-macOS-arm64.zip`。
+解压安装包，把「猫猫光标.app」拖到「应用程序」里，双击打开。Apple 芯片和 Intel 芯片机型都用 `CatCursor-macOS-universal.zip`。
 
 猫猫光标常驻菜单栏，不占用 Dock。点击菜单栏里的黑猫，选择「设置…」打开预览窗口。
 
@@ -88,7 +88,7 @@ macOS 和 Windows 共用 12 种宠物的模型、动作和手势逻辑。设置�
 
 ### macOS
 
-安装 Xcode 或带 Swift 的命令行工具。构建脚本会按本机架构生成应用和压缩包，放在 `dist/` 下。
+安装 Xcode 或带 Swift 的命令行工具。构建脚本默认生成本机架构的应用和压缩包，放在 `dist/` 下。运行 `zsh build.sh --universal` 可以构建同时支持 Apple 芯片和 Intel 芯片的发布包。
 
 ```sh
 zsh build.sh

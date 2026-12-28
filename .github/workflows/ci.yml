@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      mac_runner:
+        description: macOS test host for the universal binary
+        type: choice
+        options: [macos-15-intel, macos-26, macos-15]
+        default: macos-15-intel
 
 permissions:
   contents: read
@@ -26,30 +32,31 @@ jobs:
       - run: node --test Tests/motion.test.cjs Tests/windows-parity.cjs Tests/version.test.cjs
 
   macos:
-    runs-on: macos-26
+    runs-on: ${{ inputs.mac_runner || 'macos-15-intel' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Build and check arm64 package
+      - name: Build and check universal package
         run: |
-          test "$(uname -m)" = arm64
-          zsh build.sh
-          app="dist/猫猫光标.app"
+          zsh build.sh --universal
+          unzip -tq dist/CatCursor-macOS-universal.zip
+          ditto -x -k dist/CatCursor-macOS-universal.zip dist/test-app
+          app="dist/test-app/猫猫光标.app"
           codesign --verify --strict "$app"
           test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$(cat VERSION)"
-          unzip -tq dist/CatCursor-macOS-arm64.zip
+          lipo "$app/Contents/MacOS/CatCursor" -verify_arch arm64 x86_64
       - name: Render all poses and test slider capture
         run: |
-          app="dist/猫猫光标.app/Contents/MacOS/CatCursor"
+          app="dist/test-app/猫猫光标.app/Contents/MacOS/CatCursor"
           mkdir -p dist/test-images
           CAT_TEST_SETTINGS="$PWD/dist/test-images" "$app" --self-test --all-poses
           "$app" --self-test --test-controls
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: package-macOS
-          path: dist/CatCursor-macOS-arm64.zip
+          path: dist/CatCursor-macOS-universal.zip
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()

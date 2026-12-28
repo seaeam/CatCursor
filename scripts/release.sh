@@ -22,7 +22,7 @@ if [[ -n $latest && $(printf '%s\n' "$version" "$latest" | sort -V | tail -1) !=
 fi
 node scripts/version.cjs notes > dist/notes.md
 cd dist
-archives=(CatCursor-macOS-arm64.zip CatCursor-Windows-x64.zip)
+archives=(CatCursor-macOS-universal.zip CatCursor-Windows-x64.zip)
 for file in "${archives[@]}"; do unzip -tq "$file"; done
 sha256sum "${archives[@]}" > SHA256SUMS
 sha256sum -c SHA256SUMS

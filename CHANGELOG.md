@@ -11,6 +11,6 @@
 
 ### 下载和安装
 
-- Apple 芯片的 Mac（macOS 14 或更高版本）请下载 CatCursor-macOS-arm64.zip，解压后把「猫猫光标」拖入「应用程序」。
+- Apple 芯片和 Intel 芯片的 Mac（macOS 14 或更高版本）请下载 CatCursor-macOS-universal.zip，解压后把「猫猫光标」拖入「应用程序」。
 - Windows 10 2004 或更高版本、Windows 11 的 x64 电脑请下载 CatCursor-Windows-x64.zip，解压后运行 CatCursor.exe。
 - 更新前先退出旧版。macOS 包采用本地签名，未经过 Apple 公证。Windows 包没有代码签名。系统可能提示无法验证开发者，下载后可用 SHA256SUMS 核对压缩包。

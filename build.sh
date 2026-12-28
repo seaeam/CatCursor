@@ -16,7 +16,19 @@ cp Resources/yarn.js macOS/{animals,Geometry,Appearance}.js LICENSE "$app/Conten
 cp -R macOS/Sounds "$app/Contents/Resources/"
 cp Info.plist "$app/Contents/"
 arch=$(uname -m)
-xcrun swiftc -O -target "$arch-apple-macosx14.0" -whole-module-optimization main.swift macOS/*.swift -o "$app/Contents/MacOS/CatCursor"
+binary="$app/Contents/MacOS/CatCursor"
+compile() {
+    xcrun swiftc -O -target "$1-apple-macosx14.0" -whole-module-optimization main.swift macOS/*.swift -o "$2"
+}
+if [[ ${1:-} == --universal ]]; then
+    arch=universal
+    compile arm64 "$stage/arm64"
+    compile x86_64 "$stage/x86_64"
+    lipo -create "$stage/arm64" "$stage/x86_64" -output "$binary"
+    lipo "$binary" -verify_arch arm64 x86_64
+else
+    compile "$arch" "$binary"
+fi
 strip -x "$app/Contents/MacOS/CatCursor"
 xattr -cr "$app"
 codesign --force --sign - --options runtime --entitlements macOS/CatCursor.entitlements "$app"
