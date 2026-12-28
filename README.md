@@ -12,11 +12,21 @@ CatCursor 是一只跟着鼠标跑的桌面猫，支持 macOS 和 Windows。慢�
 
 ## 安装
 
-更新前请先从菜单退出旧版。发布页附带 SHA256SUMS 校验文件。macOS 包使用本地签名，未经过 Apple 公证。Windows 程序未签名。如果下载的是源码，直接看[从源码构建](#从源码构建)。
+| 电脑 | 系统要求 | 直接下载 |
+| --- | --- | --- |
+| Mac · Apple 芯片（M 系列） | macOS 14 及以上 | [Apple Silicon · ARM64 DMG](https://github.com/seaeam/CatCursor/releases/latest/download/CatCursor-macOS-Apple-Silicon-arm64.dmg) |
+| Mac · Intel 芯片 | macOS 14 及以上 | [Intel · x86_64 DMG](https://github.com/seaeam/CatCursor/releases/latest/download/CatCursor-macOS-Intel-x86_64.dmg) |
+| Windows · Intel 或 AMD，64 位 | Windows 10 版本 2004 及以上或 Windows 11 | [x64 EXE](https://github.com/seaeam/CatCursor/releases/latest/download/CatCursor-Windows-x64.exe) |
+| Windows · 32 位系统 | Windows 10 版本 2004 及以上 | [x86 EXE](https://github.com/seaeam/CatCursor/releases/latest/download/CatCursor-Windows-x86.exe) |
+| Windows · ARM 处理器（如骁龙） | Windows 11 ARM64 | [ARM64 EXE](https://github.com/seaeam/CatCursor/releases/latest/download/CatCursor-Windows-arm64.exe) |
+
+在 Mac 上打开苹果菜单里的「关于本机」，查看「芯片」或「处理器」。在 Windows 上打开「设置 → 系统 → 关于」，查看「系统类型」。如果显示「64 位操作系统，基于 x64 的处理器」，请选择 **x64**。
+
+更新前请先退出旧版。macOS 应用使用本地签名，未经 Apple 公证。Windows 程序未签名。可用 [SHA256SUMS](https://github.com/seaeam/CatCursor/releases/latest/download/SHA256SUMS) 核对下载文件。
 
 ### macOS 14 及以上
 
-解压安装包，把「猫猫光标.app」拖到「应用程序」里，双击打开。Apple 芯片和 Intel 芯片机型都用 `CatCursor-macOS-universal.zip`。
+打开对应芯片的 DMG，把「猫猫光标.app」拖到「应用程序」。推出磁盘映像后，从「应用程序」打开猫猫光标。
 
 猫猫光标常驻菜单栏，不占用 Dock。点击菜单栏里的黑猫，选择「设置…」打开预览窗口。
 
@@ -25,11 +35,11 @@ CatCursor 是一只跟着鼠标跑的桌面猫，支持 macOS 和 Windows。慢�
 - 点击下方的动作可以预览。按 Esc 收起面板，按 ⌘W 关闭窗口。左上角保留 macOS 的关闭、最小化和缩放按钮。
 - 移动鼠标，坐着的预览宠物会看向指针。拖动顶部标题或旁边的空白区域可以移动窗口。开启系统的「减少动态效果」会停用待机跟随和控件回弹。
 
-### Windows（x64）
+### Windows
 
-支持 Windows 10（版本 2004 及以上）和 Windows 11。解压 `CatCursor-Windows-x64.zip`，双击运行 `CatCursor.exe`。
+将对应架构的 EXE 保存到常用文件夹，双击运行，无需安装。启用登录启动后请保持文件位置不变。
 
-单击系统托盘里的黑猫打开设置。点击右上角头像换宠物、导入或导出外观预设，点击齿轮调整指针、动作和通用选项。默认暂停和恢复快捷键为 Alt + Shift + C。右键点击托盘图标也可以预览动作、暂停或退出。隐藏图标后，重新运行 CatCursor.exe 即可打开设置。
+单击系统托盘里的黑猫打开设置。点击右上角头像换宠物、导入或导出外观预设，点击齿轮调整指针、动作和通用选项。默认暂停和恢复快捷键为 Alt + Shift + C。右键点击托盘图标也可以预览动作、暂停或退出。隐藏图标后，重新运行下载的 EXE 即可打开设置。
 
 关闭设置窗口后宠物会继续跟随鼠标。在「通用」里可以切换中文和英文。
 
@@ -76,10 +86,10 @@ macOS 和 Windows 共用 12 种宠物的模型、动作和手势逻辑。设置�
 
 **Windows 任务管理器里为什么有两个 CatCursor 进程？**
 
-其中一个进程负责在主程序意外退出时恢复系统指针。如果两个进程都已结束，指针还没恢复，在 `CatCursor.exe` 所在目录打开 PowerShell，运行下面这条命令。
+其中一个进程负责在主程序意外退出时恢复系统指针。如果两个进程都已结束，指针还没恢复，在 EXE 所在目录打开 PowerShell。下面以 x64 为例，其他机型请换成下载的文件名。
 
 ```powershell
-.\CatCursor.exe --restore
+.\CatCursor-Windows-x64.exe --restore
 ```
 
 ## 从源码构建
@@ -88,7 +98,7 @@ macOS 和 Windows 共用 12 种宠物的模型、动作和手势逻辑。设置�
 
 ### macOS
 
-安装 Xcode 或带 Swift 的命令行工具。构建脚本默认生成本机架构的应用和压缩包，放在 `dist/` 下。运行 `zsh build.sh --universal` 可以构建同时支持 Apple 芯片和 Intel 芯片的发布包。
+安装 Xcode 或带 Swift 的命令行工具。运行 `zsh build.sh` 会在 `dist/` 下生成本机架构的应用和 DMG。发布时运行 `zsh build.sh --release` 分别生成 Apple 芯片和 Intel 两份 DMG，再运行 `bash scripts/test-macos.sh` 挂载两份镜像，检查签名、架构和版本，并运行本机架构的应用自测。
 
 ```sh
 zsh build.sh
@@ -100,11 +110,11 @@ open "dist/猫猫光标.app"
 安装 Visual Studio 2022，勾选「使用 C++ 的桌面开发」和 Windows SDK。装好 Node.js 和 npm 后，在 PowerShell 中运行以下命令。
 
 ```powershell
-.\Windows\build.ps1
-.\dist\native\CatCursor.exe
+.\Windows\build.ps1 -Architecture x64
+.\dist\CatCursor-Windows-x64.exe
 ```
 
-脚本会生成 `dist/CatCursor-Windows-x64.zip` 并输出 SHA-256 校验值。增量编译和测试见 [Windows 开发说明](Windows/native/README.md)。
+将 `x64` 换成 `x86` 或 `arm64` 可分别构建其他架构。脚本会检查 EXE 的架构和版本号，并输出 SHA-256 校验值。增量编译和测试见 [Windows 开发说明](Windows/native/README.md)。
 
 ### 测试
 
@@ -159,11 +169,11 @@ node Assets/RenderIcons.cjs
 
 ## 发布新版本
 
-1. 在 [CHANGELOG.md](CHANGELOG.md) 顶部添加新版本的日期和说明，格式沿用上一条记录。
+1. 在 [CHANGELOG.md](CHANGELOG.md) 顶部添加新版本的日期和说明，沿用上一条记录的下载表格，将下载链接中的标签改为新版本。
 2. 运行 `node scripts/version.cjs bump 0.1.1`，把示例版本换成目标版本。脚本同步 `VERSION`、macOS 和 Windows 版本信息。
 3. 运行上面的测试和受影响平台的构建自测。将版本、日志和代码一起合入 `main`。
 
-Pull Request 会运行测试和双端构建。合入 `main` 后，同一套检查通过才会为新版本创建标签并发布两个 ZIP 包、更新说明和 SHA256SUMS。已发布的版本不会被覆盖。发布中断后，可在 Actions 中重新运行对应工作流。
+Pull Request 会运行测试和双端构建。合入 `main` 后，同一套检查通过才会为新版本创建标签并发布两份 macOS DMG、三份 Windows EXE 和 `SHA256SUMS`。发布说明取自更新日志中对应版本的内容。已发布的版本不会被覆盖。发布中断后，可在 Actions 中重新运行对应工作流。
 
 ## 隐私与许可
 

@@ -1,10 +1,19 @@
+param(
+    [ValidateSet('x64', 'x86', 'arm64')]
+    [string]$Architecture = $(if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' })
+)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
-$publish = Join-Path $root 'dist/native'
-$zip = Join-Path $root 'dist/CatCursor-Windows-x64.zip'
-& "$PSScriptRoot/native/build.cmd"
-if ($LASTEXITCODE -ne 0) { throw 'Native build failed' }
-# Keep the relative paths used by both READMEs without packaging the source tree.
-tar.exe -a -cf $zip -C $publish CatCursor.exe -C $root LICENSE README.md VERSION CHANGELOG.md Assets/SleepingCat.png Windows/native/README.md
-if ($LASTEXITCODE -ne 0) { throw 'Packaging failed' }
-Get-FileHash -LiteralPath $zip -Algorithm SHA256
+$architecture = $Architecture.ToLowerInvariant()
+& "$PSScriptRoot/native/build.cmd" full $architecture
+if ($LASTEXITCODE -ne 0) { throw "Native $architecture build failed" }
+$exe = Join-Path $root "dist/CatCursor-Windows-$architecture.exe"
+$version = (Get-Content (Join-Path $root VERSION) -Raw).Trim()
+if ((Get-Item $exe).VersionInfo.ProductVersion -ne $version) { throw 'Wrong Windows version' }
+$pe = [System.IO.File]::ReadAllBytes($exe)
+$offset = [BitConverter]::ToInt32($pe, 0x3c)
+$machine = @{ x86 = 0x14c; x64 = 0x8664; arm64 = 0xaa64 }
+if ([BitConverter]::ToUInt16($pe, $offset + 4) -ne $machine[$architecture]) {
+    throw "Unexpected PE architecture for $exe"
+}
+Get-FileHash -LiteralPath $exe -Algorithm SHA256

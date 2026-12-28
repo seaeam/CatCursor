@@ -15,28 +15,38 @@ iconutil -c icns "$icons" -o "$app/Contents/Resources/AppIcon.icns"
 cp Resources/yarn.js macOS/{animals,Geometry,Appearance}.js LICENSE "$app/Contents/Resources/"
 cp -R macOS/Sounds "$app/Contents/Resources/"
 cp Info.plist "$app/Contents/"
-arch=$(uname -m)
-binary="$app/Contents/MacOS/CatCursor"
-compile() {
-    xcrun swiftc -O -target "$1-apple-macosx14.0" -whole-module-optimization main.swift macOS/*.swift -o "$2"
-}
-if [[ ${1:-} == --universal ]]; then
-    arch=universal
-    compile arm64 "$stage/arm64"
-    compile x86_64 "$stage/x86_64"
-    lipo -create "$stage/arm64" "$stage/x86_64" -output "$binary"
-    lipo "$binary" -verify_arch arm64 x86_64
-else
-    compile "$arch" "$binary"
-fi
-strip -x "$app/Contents/MacOS/CatCursor"
-xattr -cr "$app"
-codesign --force --sign - --options runtime --entitlements macOS/CatCursor.entitlements "$app"
-codesign --verify --strict "$app"
-ditto -c -k --norsrc --noextattr --keepParent "$app" "$stage/CatCursor.zip"
-mv "$stage/CatCursor.zip" "dist/CatCursor-macOS-$arch.zip"
+host=$(uname -m)
+case ${1:-} in
+    --release) targets=(arm64 x86_64) ;;
+    '') targets=("$host") ;;
+    *) echo 'Usage: zsh build.sh [--release]' >&2; exit 2 ;;
+esac
+
+for arch in "$targets[@]"; do
+    case $arch in
+        arm64) label=Apple-Silicon-arm64 ;;
+        x86_64) label=Intel-x86_64 ;;
+        *) exit 2 ;;
+    esac
+    volume="$stage/$arch"
+    mkdir -p "$volume"
+    ln -s /Applications "$volume/Applications"
+    package="$volume/猫猫光标.app"
+    ditto --norsrc --noextattr "$app" "$package"
+    binary="$package/Contents/MacOS/CatCursor"
+    xcrun swiftc -O -target "$arch-apple-macosx14.0" -whole-module-optimization main.swift macOS/*.swift -o "$binary"
+    strip -x "$binary"
+    [[ $(lipo -archs "$binary") == "$arch" ]]
+    xattr -cr "$package"
+    codesign --force --sign - --options runtime --entitlements macOS/CatCursor.entitlements "$package"
+    codesign --verify --strict "$package"
+    name="CatCursor-macOS-$label.dmg"
+    hdiutil create -quiet -fs HFS+ -format UDZO -volname "CatCursor $label" -srcfolder "$volume" "$stage/$name"
+    mv "$stage/$name" "dist/$name"
+    echo "Created dist/$name"
+done
 if [[ -d "dist/猫猫光标.app" ]]; then
     mv "dist/猫猫光标.app" "$stage/previous.app"
 fi
-ditto --norsrc --noextattr "$app" "dist/猫猫光标.app"
-codesign --verify "dist/猫猫光标.app"
+ditto --norsrc --noextattr "$stage/$host/猫猫光标.app" "dist/猫猫光标.app"
+codesign --verify --strict "dist/猫猫光标.app"
