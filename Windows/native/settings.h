@@ -104,8 +104,8 @@ struct SettingsView : Controls {
             auto state = g->Save();
             g->TranslateTransform(dx, 0);
             if (part.overlays.front().clip) {
-                float top = part.overlays.front().clip;
-                g->SetClip(RectF(633, top, 275, 618 - top), CombineModeIntersect);
+                float clipY = part.overlays.front().clip;
+                g->SetClip(RectF(633, clipY, 275, 618 - clipY), CombineModeIntersect);
             }
             for (const auto &overlay : part.overlays) {
                 auto [id, x, y, clip, on, big] = overlay;
@@ -221,35 +221,42 @@ struct SettingsView : Controls {
     void cursorPage() {
         label(tr(L"标记鼠标点击的准确位置", L"Marks the exact spot you click"), 633, 228, 275, 13.5f, false,
               muted);
-        box({633, 249, 275, 233}, 20, gray);
+        // The second description takes two lines in English and one in Chinese.
+        float gap = cfg.zh ? 18.f : 0.f;
+        box({633, 249, 275, 233 - gap}, 20, gray);
         row(Front, 249, 66, tr(L"始终置顶", L"Always in front"),
             tr(L"宠物不会挡住点击标记", L"Your animal never covers it"), cfg.front);
         divider(315);
-        row(Everywhere, 315, 82, tr(L"始终显示", L"Show everywhere"),
+        row(Everywhere, 315, 82 - gap, tr(L"始终显示", L"Show everywhere"),
             tr(L"输入文字时也显示点击标记", L"Also over text fields, beside the text cursor"),
             cfg.everywhere);
-        divider(397);
-        row(Captures, 397, 85, tr(L"在截屏中显示", L"Show in screenshots"),
+        divider(397 - gap);
+        row(Captures, 397 - gap, 85, tr(L"在截屏中显示", L"Show in screenshots"),
             tr(L"也适用于支持此选项的录屏和共享工具", L"Also in recordings and shared screens"),
             cfg.captures);
-        box({633, 494, 275, 206}, 20, gray);
+        box({633, 494 - gap, 275, 144}, 20, gray);
         const wchar_t *names[] = {tr(L"爪印", L"Paw print"), tr(L"圆点", L"Dot"),
                                   tr(L"系统指针", L"Your own")};
         for (int i = 0; i < 3; i++) {
             float x = 641.f + 89 * i;
             bool selected = (cfg.pointer == Both ? Dot : cfg.pointer) == i;
-            hit(Pointer + i, {x, 510, 81, 112});
-            box({x, 510, 81, 112}, 14, selected ? gold : paper);
-            box({x + 4, 514, 73, 71}, 11, paper);
-            marker(*g, i, black, x + 40.5f, 549, i == Dot ? 14.f : 50.f, false);
-            label(names[i], x + 3, 603, 75, 13.4f, selected, black, true);
+            hit(Pointer + i, {x, 510 - gap, 81, 112});
+            box({x, 510 - gap, 81, 112}, 14, selected ? gold : paper);
+            box({x + 4, 514 - gap, 73, 71}, 11, paper);
+            marker(*g, i, black, x + 40.5f, 549 - gap, i == Dot ? 14.f : 50.f, false);
+            label(names[i], x + 3, 603 - gap, 75, 13.4f, selected, black, true);
         }
-        row(Keep, 626, 72, tr(L"保留系统指针", L"Keep system pointer"),
-            tr(L"同时显示圆点和系统指针", L"Show the dot alongside it"), cfg.pointer == Both);
-        maxScroll = 100;
+        maxScroll = 43 - gap;
+        if (cfg.pointer == Dot || cfg.pointer == Both) {
+            box({633, 650 - gap, 275, 72}, 20, gray);
+            row(Keep, 650 - gap, 72, tr(L"保留系统指针", L"Keep system pointer"),
+                tr(L"同时显示圆点和系统指针", L"Show the dot alongside it"), cfg.pointer == Both);
+            maxScroll += 84;
+        }
     }
     void actionsPage() {
-        box({633, 218, 275, 279}, 20, gray);
+        float gap = cfg.zh ? 18.f : 0.f;
+        box({633, 218, 275, 279 - gap}, 20, gray);
         row(Clicks, 218, 66, tr(L"点击时伸爪", L"Click"),
             tr(L"左右键分别使用不同的爪子", L"Tap with the left or right paw"), cfg.clicks);
         divider(284);
@@ -259,13 +266,13 @@ struct SettingsView : Controls {
         row(Yarn, 348, 64, tr(L"拖动时推毛线球", L"Push yarn"),
             tr(L"松开鼠标后，毛线球会滚开", L"Push a ball of yarn as you drag"), cfg.yarn);
         divider(412);
-        row(VolumeKeys, 412, 85, tr(L"响应音量键", L"Volume keys"),
+        row(VolumeKeys, 412, 85 - gap, tr(L"响应音量键", L"Volume keys"),
             tr(L"调节系统音量时显示叫声气泡", L"Call out when the volume changes"), cfg.reactVolume);
-        box({633, 509, 275, 51}, 24, gray);
-        hit(All, {633, 509, 275, 51});
-        label(tr(L"预览全部动作", L"Preview all states"), 649, 534, 220, 14, true);
-        line(884, 529, 890, 535, 1.5f);
-        line(890, 535, 884, 541, 1.5f);
+        box({633, 509 - gap, 275, 51}, 24, gray);
+        hit(All, {633, 509 - gap, 275, 51});
+        label(tr(L"预览全部动作", L"Preview all states"), 649, 534 - gap, 220, 14, true);
+        line(884, 529 - gap, 890, 535 - gap, 1.5f);
+        line(890, 535 - gap, 884, 541 - gap, 1.5f);
     }
     void generalPage() {
         box({633, 218, 275, 262}, 20, gray);
@@ -389,6 +396,7 @@ struct SettingsView : Controls {
             actionsPage();
         else
             generalPage();
+        scrollTarget = std::min(scrollTarget, maxScroll);
         offsetY = clipTop = 0;
         g->Restore(state);
         if (maxScroll > 0 && std::abs(scrollPos - scrollTarget) > .1f)
@@ -473,8 +481,21 @@ struct SettingsView : Controls {
         if (!frozen)
             gaze.follow(mouse.X - x + (low ? 0 : 12), (low ? 265 : 225) - mouse.Y, dt);
         int ratio = std::clamp(int(ceil(scale)), 1, 4);
-        Shot shot{cfg.pet, clip,   ratio,  cfg.shading, cfg.tint(), phase,  progress,
-                  weight,  gaze.x, gaze.y, gaze.hx,     gaze.hy,    !frozen};
+        auto quantize = [](double value) { return std::round(value * 128) / 128; };
+        Shot shot{cfg.pet,
+                  clip,
+                  ratio,
+                  cfg.shading,
+                  cfg.tint(),
+                  phase,
+                  progress,
+                  weight,
+                  quantize(gaze.x),
+                  quantize(gaze.y),
+                  quantize(gaze.hx),
+                  quantize(gaze.hy),
+                  !frozen};
+        shot.settled = playing < 0 && !gaze.moving() && (progress == 0 || progress == 1);
         Frame latest{};
         Surface *sprite = &hero;
         if (preview.active()) {

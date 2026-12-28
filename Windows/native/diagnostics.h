@@ -333,6 +333,18 @@ inline void selfTest(ui::Window &v, HINSTANCE instance) {
     other.read(saved);
     require(other.preset() == json, "settings round-trip");
     log << "Preferences and presets passed" << std::endl;
+    ui::IdleLoop idle;
+    ui::Shot still{0, 3, 1, true, L"", .75};
+    still.settled = true;
+    auto original = idle.sample(v.vm, still);
+    std::vector<double> expected(original, original + size_t(original[0]));
+    auto repeat = idle.sample(v.vm, still);
+    require(repeat != original && std::equal(expected.begin(), expected.end(), repeat), "idle pose cache");
+    still.hx = .5;
+    still.tracking = true;
+    auto turned = idle.sample(v.vm, still);
+    require(turned[0] != expected[0] || !std::equal(expected.begin(), expected.end(), turned), "cached gaze");
+    log << "Idle cache and gaze invalidation passed" << std::endl;
     for (auto &a : animals) {
         int count = 0;
         for (auto &clip : clips) {
@@ -386,6 +398,22 @@ inline void selfTest(ui::Window &v, HINSTANCE instance) {
     click(837, 41);
     click(860, 181);
     require(v.drawer == ui::Settings && v.tab == 2, "navigation");
+    v.activate(ui::Tab);
+    v.activate(ui::Pointer + Paw);
+    v.render(0, {});
+    v.wheel(500);
+    v.render(0, {});
+    auto hasKeep = [&] {
+        return std::any_of(v.hits.begin(), v.hits.end(), [](auto h) { return h.id == ui::Keep; });
+    };
+    require(!hasKeep(), "paw cannot be combined with system cursor");
+    v.activate(ui::Pointer + Dot);
+    v.render(0, {});
+    v.wheel(500);
+    v.render(0, {});
+    require(hasKeep(), "keep system pointer option missing");
+    v.activate(ui::Tab + 2);
+    v.render(0, {});
     RECT before{}, after{};
     GetWindowRect(v.hwnd, &before);
     SendMessage(v.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(790, 323));

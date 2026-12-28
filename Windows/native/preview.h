@@ -16,15 +16,51 @@ struct Shot {
     double phase, facing = 0, weight = 1, x = 0, y = 0, hx = 0, hy = 0;
     bool tracking = false;
     float thumbnail = 0;
+    bool settled = false;
+    bool matches(const Shot &s) const {
+        return pet == s.pet && clip == s.clip && ratio == s.ratio && shaded == s.shaded && color == s.color &&
+               phase == s.phase && facing == s.facing && weight == s.weight && tracking == s.tracking &&
+               x == s.x && y == s.y && hx == s.hx && hy == s.hy;
+    }
     int width() const { return thumbnail ? 128 : clip == 3 ? 232 : 360; }
     int height() const { return thumbnail ? 140 : clip == 3 ? 212 : 312; }
     int baseline() const { return thumbnail ? 102 : height() / 2 + (clip == 3 ? 71 : 84); }
-    void draw(Motion &vm, draw::Painter &painter, draw::Surface &dest) const {
+    const double *sample(Motion &vm) const {
+        return vm.frame(5, animals[pet].key, clips[clip].key, phase, facing, shaded, color, weight, x, y, hx,
+                        hy, tracking, thumbnail ? 2 : std::min(3, ratio + 1));
+    }
+    void draw(Motion &vm, draw::Painter &painter, draw::Surface &dest, const double *paths = nullptr) const {
         dest.resize(width() * ratio, height() * ratio);
-        auto paths = vm.frame(5, animals[pet].key, clips[clip].key, phase, facing, shaded, color, weight, x,
-                              y, hx, hy, tracking, thumbnail ? 2 : std::min(3, ratio + 1));
+        if (!paths)
+            paths = sample(vm);
         float scale = thumbnail ? thumbnail : clip == 14 ? 1.38f : 1.67f;
         painter.paint(dest, paths, width() * .5f * ratio, float(baseline() * ratio), scale * ratio);
+    }
+};
+// A stationary pointer repeats 120 breathing poses every four seconds.
+// Retain lossless path buffers, never VM pointers or full-size DPI bitmaps.
+// Each phase has a fixed budget, so moving the mouse cannot grow the cache.
+class IdleLoop {
+    struct Entry {
+        Shot shot{};
+        std::vector<double> paths;
+    };
+    std::array<Entry, 120> slots{};
+
+  public:
+    const double *sample(Motion &vm, const Shot &shot) {
+        if (!shot.settled || shot.clip != 3 || shot.thumbnail)
+            return shot.sample(vm);
+        auto &slot = slots[size_t(std::round(shot.phase * slots.size())) % slots.size()];
+        if (!slot.paths.empty() && slot.shot.matches(shot))
+            return slot.paths.data();
+        const double *paths = shot.sample(vm);
+        size_t count = size_t(paths[0]);
+        if (count * sizeof(double) <= 24 * 1024 * 1024 / slots.size()) {
+            slot.paths = std::vector<double>(paths, paths + count);
+            slot.shot = shot;
+        }
+        return paths;
     }
 };
 using Sprite = std::shared_ptr<draw::Surface>;
@@ -51,6 +87,7 @@ class Preview {
         vm.init();
         draw::Painter painter;
         Sprite spare;
+        IdleLoop idle;
         bool lastWasHero = false;
         for (;;) {
             std::unique_lock<std::mutex> lock(mutex);
@@ -64,7 +101,7 @@ class Preview {
                 lock.unlock();
                 if (!spare || spare.use_count() != 1)
                     spare = std::make_shared<draw::Surface>();
-                shot.draw(vm, painter, *spare);
+                shot.draw(vm, painter, *spare, idle.sample(vm, shot));
                 lock.lock();
                 current.shot = std::move(shot);
                 current.sprite.swap(spare);
