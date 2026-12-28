@@ -107,7 +107,7 @@ final class SettingsModel: ObservableObject {
   }
 
   func play(_ name: String) {
-    guard let info = try? app.motion.clipInfo(name) else { return }
+    guard let info = try? app.clipInfo(name) else { return }
     let start = Date()
     playing = (name, start, info.duration)
     DispatchQueue.main.asyncAfter(deadline: .now() + info.duration) { [weak self] in

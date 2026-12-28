@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+
+# Exercise exactly what will be committed, even with partially staged files.
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+git checkout-index --all --prefix="$work/"
+(cd "$work" && sh scripts/test-local.sh)

@@ -345,6 +345,17 @@ inline void selfTest(ui::Window &v, HINSTANCE instance) {
     auto turned = idle.sample(v.vm, still);
     require(turned[0] != expected[0] || !std::equal(expected.begin(), expected.end(), turned), "cached gaze");
     log << "Idle cache and gaze invalidation passed" << std::endl;
+    // The rig fills a contour, saves the state, then reuses it as a clip.
+    // An identity translation forces a fresh rasterization for comparison.
+    std::vector<double> contour{0, 0, 0, 0, 0, 7, 18, 11.25, 12.5, 80.5, 80.5,
+                                16, 0, 0xff0000, 1, 1, 15, 0, 7, 18, 0, 0, 120, 120, 16, 0, 0xff, 1, 2};
+    contour[0] = double(contour.size());
+    v.painter.paint(sprite, contour.data(), 0, 0, 1);
+    std::vector<BYTE> clipped(sprite.pixels, sprite.pixels + 4 * sprite.w * sprite.h);
+    contour.insert(contour.begin() + 16, {3, 0, 0});
+    contour[0] = double(contour.size());
+    v.painter.paint(sprite, contour.data(), 0, 0, 1);
+    require(std::equal(clipped.begin(), clipped.end(), sprite.pixels), "clip coverage reuse");
     for (auto &a : animals) {
         int count = 0;
         for (auto &clip : clips) {
@@ -416,12 +427,40 @@ inline void selfTest(ui::Window &v, HINSTANCE instance) {
     v.render(0, {});
     RECT before{}, after{};
     GetWindowRect(v.hwnd, &before);
-    SendMessage(v.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(790, 323));
+    int grab = int(ui::SliderDrag::center(v.cfg.volume, 0)) + 9;
+    SendMessage(v.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(grab, 323));
+    require(v.cfg.volume == 60, "edge grab must not move slider");
     SendMessage(v.hwnd, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(649, 325));
     require(v.cfg.volume == 0, "volume drag");
     SendMessage(v.hwnd, WM_LBUTTONUP, 0, MAKELPARAM(947, 330));
     GetWindowRect(v.hwnd, &after);
     require(v.cfg.volume == 100 && EqualRect(&before, &after), "slider moved window");
+    // Exercise actual animation frames rather than only snapshot endpoints.
+    v.snapshot = v.reduced = false;
+    double clock = 1;
+    auto advance = [&] { v.render(clock += 1. / 120, {}); };
+    v.activate(ui::Sounds);
+    advance();
+    require(v.controlsDirty && !v.dirty && v.springs[ui::Sounds].x > 0 && v.springs[ui::Sounds].x < 1,
+            "switch must animate without repainting the whole window");
+    v.activate(ui::Sounds);
+    for (int i = 0; i < 90; ++i)
+        advance();
+    require(!v.controlsDirty && v.springs[ui::Sounds].x == 1, "switch reversal");
+    v.activate(ui::Tab + 1);
+    advance();
+    require(v.transitionTop && v.incoming.x > 0 && v.incoming.x < 1, "tab transition");
+    v.activate(ui::Tab + 2);
+    for (int i = 0; i < 90; ++i)
+        advance();
+    require(!v.transitionTop && v.find({859, 252}) == ui::Sounds, "tab reversal and hit testing");
+    v.reduced = true;
+    v.activate(ui::Tab);
+    advance();
+    require(!v.transitionTop && !v.controlsDirty, "reduced motion");
+    v.snapshot = true;
+    v.activate(ui::Tab + 2);
+    advance();
     click(859, 252);
     require(!v.cfg.sounds, "toggle");
     click(900, 40);

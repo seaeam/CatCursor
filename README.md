@@ -8,7 +8,7 @@ CatCursor 是一只跟着鼠标跑的桌面猫，支持 macOS 和 Windows。慢�
 
 默认的鼠标指针是一个带白边的小黑点。**黑点的中心就是点击位置**，哪怕猫还在半路，也可以照常点按钮、选文字、拖窗口。
 
-[下载最新版本](https://github.com/seaeam/CatCursor/releases/latest) · [更新日志](CHANGELOG.md) · [构建和测试](https://github.com/seaeam/CatCursor/actions/workflows/ci.yml)
+[下载最新版本](https://github.com/seaeam/CatCursor/releases/latest) · [更新日志](CHANGELOG.md) · [打包和发布](https://github.com/seaeam/CatCursor/actions/workflows/ci.yml)
 
 ## 安装
 
@@ -116,9 +116,23 @@ open "dist/猫猫光标.app"
 
 将 `x64` 换成 `x86` 或 `arm64` 可分别构建其他架构。脚本会检查 EXE 的架构和版本号，并输出 SHA-256 校验值。增量编译和测试见 [Windows 开发说明](Windows/native/README.md)。
 
-### 测试
+### 提交前测试
 
-安装 Node.js 后，可以直接运行跨平台动画测试，无需先编译应用。
+安装 Node.js 24 和本机的构建工具。每次克隆仓库后，在仓库根目录启用一次 Git 钩子。
+
+```sh
+git config --local core.hooksPath .githooks
+```
+
+正常执行 `git commit` 时，钩子会把暂存区导出到临时目录，测试失败就中止提交。未暂存的修改和工作区里的 `dist/` 不受影响。要手动检查整个工作区，可运行 `sh scripts/test-local.sh`，Windows 上使用 Git Bash。
+
+- 所有平台运行版本、动画、两端绘图一致性和 Windows 控件时序测试。Linux 需要支持 C++17 的编译器。
+- macOS 另行构建并挂载两份 DMG，运行本机应用的控件和完整动作自测。
+- Windows 另行构建本机架构的 EXE，运行原生自测、设置截图和性能基准。
+
+本地钩子只覆盖当前机器能运行的原生程序。双端改动发布前，应在两个系统上各运行一次。Git 允许跳过钩子，GitHub 不会补跑测试。
+
+只运行跨平台动画测试可用以下命令。
 
 ```sh
 npm ci --prefix Windows/native
@@ -138,13 +152,14 @@ node --test Tests/motion.test.cjs Tests/windows-parity.cjs Tests/version.test.cj
 "dist/猫猫光标.app/Contents/MacOS/CatCursor" --self-test
 "dist/猫猫光标.app/Contents/MacOS/CatCursor" --self-test --test-controls
 "dist/猫猫光标.app/Contents/MacOS/CatCursor" --self-test --all-poses
+"dist/猫猫光标.app/Contents/MacOS/CatCursor" --benchmark-pointer
 "dist/猫猫光标.app/Contents/MacOS/CatCursor" --benchmark-drag
 "dist/猫猫光标.app/Contents/MacOS/CatCursor" --benchmark-settings
 ```
 
 加上 `--all-poses` 会逐帧渲染 12 种宠物的 16 个动作，检查 5,352 帧是否包含无效数据或空帧。若画面接触预览边缘，日志中会列出宠物、动作和帧序号。尾巴、耳朵和四肢的遮挡关系还需要看动作图确认。
 
-`--test-controls` 使用临时偏好设置，检查音量和不透明度滑块的拖动数值以及窗口位置。进行性能测试时请保持显示器唤醒。设置性能测试会在模拟拖动时切换动物、动作、设置和语言，记录主线程显示回调间隔和大图预览的首次绘制时间。回调频率反映主线程的响应情况，单个宠物动画可以采用不同的帧率。
+`--test-controls` 使用临时偏好设置，检查音量和不透明度滑块的拖动数值以及窗口位置。进行性能测试时请保持显示器唤醒。`--benchmark-pointer` 模拟连续移动，分别输出标记窗口的位置更新间隔和宠物帧率，不包含物理鼠标与显示器的输入输出延迟。设置性能测试会在模拟拖动时切换动物、动作、设置和语言，记录主线程显示回调间隔和大图预览的首次绘制时间。回调频率反映主线程的响应情况，单个宠物动画可以采用不同的帧率。
 
 要逐帧查看黑猫的动作，可以在自测时指定输出目录。目录里会生成 446 帧动画和不同倍率的指针样图，还会输出 12 种动物的动作、八方向对照图和中英文设置界面。
 
@@ -173,7 +188,7 @@ node Assets/RenderIcons.cjs
 2. 运行 `node scripts/version.cjs bump 0.1.1`，把示例版本换成目标版本。脚本同步 `VERSION`、macOS 和 Windows 版本信息。
 3. 运行上面的测试和受影响平台的构建自测。将版本、日志和代码一起合入 `main`。
 
-Pull Request 会运行测试和双端构建。合入 `main` 后，同一套检查通过才会为新版本创建标签并发布两份 macOS DMG、三份 Windows EXE 和 `SHA256SUMS`。发布说明取自更新日志中对应版本的内容。已发布的版本不会被覆盖。发布中断后，可在 Actions 中重新运行对应工作流。
+Pull Request 和普通推送不占用打包机器。更新 `main` 的 `VERSION` 后，GitHub Actions 直接打包并发布两份 macOS DMG、三份 Windows EXE 和 `SHA256SUMS`。发布说明取自更新日志中对应版本的内容。已发布的版本不会被覆盖。发布中断后，可在 Actions 中选择 `main` 手动运行打包工作流。
 
 ## 隐私与许可
 

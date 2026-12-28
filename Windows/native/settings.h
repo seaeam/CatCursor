@@ -9,16 +9,37 @@ struct SettingsView : Controls {
     struct Part {
         Surface surface;
         std::vector<Hit> hits;
-        std::vector<Overlay> overlays;
+        Overlays overlays;
         bool valid = false;
         int hover = -1, pressed = -1, focus = -1;
     };
     Part top, strip, info, card;
+    Surface liveCard, previousCard;
+    static RectF cardBounds() { return {589, 74, 358, 560}; }
+    bool controlsDirty = false;
+    // Fade from the frame actually on screen, also on rapid reversals.
+    int transitionTop = 0;
+    Spring incoming;
+    void transition(int topY) {
+        if (snapshot || reduced || progress < .99f || !liveCard.w ||
+            liveCard.w != int(ceilf(cardBounds().Width * scale)) ||
+            liveCard.h != int(ceilf(cardBounds().Height * scale))) {
+            transitionTop = 0;
+            return;
+        }
+        previousCard.resize(liveCard.w, liveCard.h);
+        memcpy(previousCard.pixels, liveCard.pixels, 4 * liveCard.w * liveCard.h);
+        incoming = {};
+        transitionTop = topY;
+    }
     void invalidate() {
         top.valid = strip.valid = info.valid = card.valid = false;
         dirty = true;
     }
-    void place(const Surface &src, int x, int y) {
+    void place(Surface &dest, const Surface &src, int x, int y, float alpha = 1) {
+        unsigned weight = unsigned(std::round(std::clamp(alpha, 0.f, 1.f) * 256));
+        if (!weight)
+            return;
         int left = std::max(x, int(ceilf(ox + 6 * scale))),
             right = std::min(x + src.w, int(ox + 947 * scale));
         int bottom = std::min(y + src.h, int(oy + 634 * scale));
@@ -29,9 +50,15 @@ struct SettingsView : Controls {
             float inset = edge > 0 ? 28 - sqrtf(std::max(0.f, 484 - edge * edge)) : 6;
             int l = std::max(left, int(ceilf(ox + inset * scale))),
                 r = std::min(right, int(ox + (953 - inset) * scale));
-            if (r > l)
-                memcpy(background.pixels + 4 * (j * background.w + l),
-                       src.pixels + 4 * ((j - y) * src.w + l - x), 4 * (r - l));
+            if (r <= l)
+                continue;
+            auto out = reinterpret_cast<DWORD *>(dest.pixels) + j * dest.w + l;
+            auto in = reinterpret_cast<const DWORD *>(src.pixels) + (j - y) * src.w + l - x;
+            if (weight == 256)
+                memcpy(out, in, 4 * (r - l));
+            else
+                for (int i = 0; i < r - l; ++i)
+                    out[i] = mixPixel(out[i], in[i], weight);
         }
     }
     template <class F> void part(Part &part, RectF bounds, float dx, F draw) {
@@ -80,7 +107,8 @@ struct SettingsView : Controls {
             } else
                 g->Clear(ink(gray));
             size_t n = hits.size();
-            part.overlays.clear();
+            part.overlays.controls.clear();
+            part.overlays.segments.clear();
             collecting = &part.overlays;
             draw();
             collecting = nullptr;
@@ -99,34 +127,87 @@ struct SettingsView : Controls {
             h.rect.X += dx;
             hits.push_back(h);
         }
-        place(layer, int(roundf(ox + (bounds.X + dx) * scale)), int(roundf(oy + bounds.Y * scale)));
-        if (!part.overlays.empty()) {
+        if (&part == &card)
+            return; // Composite the drawer above the moving preview.
+        bool welcome = &part == &info;
+        place(background, layer, int(roundf(ox + (bounds.X + dx) * scale)),
+              int(roundf(oy + bounds.Y * scale)), welcome ? 1 - progress : 1);
+        if (welcome) {
             auto state = g->Save();
             g->TranslateTransform(dx, 0);
-            if (part.overlays.front().clip) {
-                float clipY = part.overlays.front().clip;
-                g->SetClip(RectF(633, clipY, 275, 618 - clipY), CombineModeIntersect);
-            }
-            for (const auto &overlay : part.overlays) {
-                auto [id, x, y, clip, on, big] = overlay;
-                if (id == Volume || id == Opacity)
-                    track(id, y, id == Volume ? cfg.volume : cfg.opacity, id == Volume ? 0 : 10);
-                else
-                    toggle(id, x, y, on, big);
-            }
+            for (auto o : part.overlays.controls)
+                toggle(o.id, o.x, o.y, o.on, o.big, 1 - progress);
             g->Restore(state);
         }
+    }
+
+    // Controls live above cached text and thumbnails. Only this card needs
+    // compositing while a switch, segment or slider is in motion.
+    void composeCard() {
+        auto &layer = card.surface;
+        liveCard.resize(layer.w, layer.h);
+        memcpy(liveCard.pixels, layer.pixels, 4 * layer.w * layer.h);
+        g = liveCard.canvas.get();
+        g->ResetTransform();
+        g->ScaleTransform(scale, scale);
+        g->TranslateTransform(-cardBounds().X, -cardBounds().Y);
+        animating = false;
+        for (const auto &s : card.overlays.segments)
+            if (!s.clip)
+                segment(s.first, s.index, s.rect, s.names);
+        auto state = g->Save();
+        float clip = lastDrawer == States ? 159.f : 211.f;
+        g->SetClip(RectF(624, clip, 293, 617 - clip), CombineModeIntersect);
+        for (const auto &s : card.overlays.segments)
+            if (s.clip)
+                segment(s.first, s.index, s.rect, s.names);
+        for (auto o : card.overlays.controls) {
+            if (o.id == Volume || o.id == Opacity)
+                track(o.id, o.y, o.id == Volume ? cfg.volume : cfg.opacity, o.id == Volume ? 0 : 10);
+            else
+                toggle(o.id, o.x, o.y, o.on, o.big);
+        }
+        g->Restore(state);
+        liveCard.flush();
+        if (transitionTop) {
+            float t = float(incoming.step(1, reduced || snapshot ? -1 : dt, slide));
+            if (t >= 1)
+                transitionTop = 0;
+            else {
+                animating = true;
+                // macOS inserts the new page 12 points below its resting
+                // position. Work bottom-up to avoid a second temporary copy.
+                int w = layer.w;
+                int top = int((transitionTop - cardBounds().Y) * scale);
+                int dy = int(std::round(12 * (1 - t) * scale));
+                unsigned weight = unsigned(std::round(t * 256));
+                for (int y = int(542 * scale); y >= top; --y) {
+                    auto out = reinterpret_cast<DWORD *>(liveCard.pixels) + w * y;
+                    auto old = reinterpret_cast<DWORD *>(previousCard.pixels) + w * y;
+                    for (int x = int(40 * scale); x < int(323 * scale); ++x) {
+                        DWORD pixel = y < top + dy ? 0xff000000u | paper : out[x - dy * w];
+                        out[x] = mixPixel(old[x], pixel, weight);
+                    }
+                }
+            }
+        }
+        controlsDirty = animating;
     }
 
     int drawer = 0, lastDrawer = 0, tab = 0, family = 0, playing = -1;
     double started = 0, lastTick = 0;
     unsigned presented = 0;
+    int displayedOpacity = -1;
     float center = 649, maxScroll = 0, scrollTarget = 0, scrollPos = 0, progress = 0;
     bool dirty = true;
     Gaze gaze;
     void open(int id) {
         preview.clear();
         top.valid = card.valid = false;
+        if (drawer && id && drawer != id)
+            transition(96);
+        else
+            transitionTop = 0;
         drawer = drawer == id ? None : id;
         if (drawer)
             lastDrawer = drawer;
@@ -149,13 +230,14 @@ struct SettingsView : Controls {
         pill(Pets, {545, 20, 157, 43}, tr(L"浏览更多宠物", L"Browse more pets"));
         pill(States, {710, 20, 98, 43}, tr(L"全部动作", L"All states"));
         hit(Settings, {813, 17, 48, 48});
-        if (drawer == Settings || hover == Settings) {
-            oval(837, 41, 48, 48, drawer == Settings ? gold : paper);
+        float rotation = spring(5000, drawer == Settings ? 1.f : 0.f, drawerCurve);
+        if (rotation > 0 || hover == Settings) {
+            oval(837, 41, 48, 48, mix(paper, gold, std::clamp(rotation, 0.f, 1.f)));
             oval(837, 41, 43, 43, paper);
         }
         PointF points[32];
         for (int i = 0; i < 32; i++) {
-            float angle = (i - .5f) * .19634954f, r = i % 4 < 2 ? 10.6f : 8.2f;
+            float angle = (i - .5f) * .19634954f + rotation * .78539816f, r = i % 4 < 2 ? 10.6f : 8.2f;
             points[i] = {837 + r * std::cos(angle), 41 + r * std::sin(angle)};
         }
         Pen pen(ink(black), 2);
@@ -213,7 +295,7 @@ struct SettingsView : Controls {
         for (int i = 0; i < 6; i++) {
             float x = center + 191 * (i % 3 - 1), y = 465.f + 90 * (i / 3);
             hit(Tile + i, {x - 70, y - 28, 140, 74});
-            float t = spring(4000 + i, hover == Tile + i ? .9f : 0.f, .24, .65);
+            float t = spring(4000 + i, hover == Tile + i ? .9f : 0.f, press);
             picture(cfg.pet, actions[i], x, y - t * 4);
             label(titles[i], x - 69, y + 36, 138, 14.5f, true, black, true);
         }
@@ -307,8 +389,9 @@ struct SettingsView : Controls {
                 float x = 671.5f + 98.8f * (n % 3), y = 256.f + 120 * (n / 3);
                 bool chosen = i == cfg.pet;
                 hit(Pet + i, {x - 39, y - 37, 78, 114});
-                oval(x, y + 27, 77, 29, chosen ? gold : gray);
-                picture(i, 3, x + 4, y - (chosen ? 1 : -2), .57f);
+                float lift = spring(Pet + i, chosen ? 1.f : 0.f);
+                oval(x, y + 27, 77, 29, mix(gray, gold, std::clamp(lift, 0.f, 1.f)));
+                picture(i, 3, x + 4, y + 2 - 3 * lift, .57f);
                 label(cfg.name(i), x - 46, y + 61, 92, 12.6f, chosen, black, true);
                 ++n;
             }
@@ -323,7 +406,7 @@ struct SettingsView : Controls {
         bool orig = cfg.tint().empty();
         hit(Original, {633, 554 + d, 133, 43});
         hit(Custom, {774, 554 + d, 134, 43});
-        box({orig ? 633.f : 774.f, 554 + d, 133, 43}, 22, gold);
+        box({spring(Original, orig ? 633.f : 774.f), 554 + d, 133, 43}, 22, gold);
         oval(655, 575 + d, 28, 28, inks[cfg.pet]);
         label(cfg.pet == 0    ? tr(L"黑色", L"Black")
               : cfg.pet == 10 ? tr(L"红色", L"Red")
@@ -382,7 +465,7 @@ struct SettingsView : Controls {
         rounded(p, r, 28);
         g->SetClip(&p, CombineModeIntersect);
         g->SetClip(RectF(624, clipTop, 293, 619 - clipTop), CombineModeIntersect);
-        scrollPos = spring(-2, scrollTarget, .32, .87);
+        scrollPos = spring(-2, scrollTarget, {.32, .87});
         offsetY = -scrollPos;
         g->TranslateTransform(0, offsetY);
         maxScroll = 0;
@@ -403,6 +486,7 @@ struct SettingsView : Controls {
             box({920, 225 + scrollPos / maxScroll * 288, 3, 72}, 2, 0xbcbcbc);
     }
     void layout(int w, int h) {
+        transitionTop = 0;
         frame.resize(w, h);
         background.resize(w, h);
         scale = std::min(w / 953.f, h / 640.f);
@@ -430,10 +514,10 @@ struct SettingsView : Controls {
         g->TranslateTransform(ox, oy);
         g->ScaleTransform(scale, scale);
         part(top, {20, 10, 919, 63}, 0, [&] { header(); });
-        progress = spring(-1, drawer ? 1.f : 0.f, .47, .84);
+        progress = spring(-1, drawer ? 1.f : 0.f, drawerCurve);
         center = 649 - 345 * progress;
-        if (progress < .5f)
-            part(info, {25, 80, 370, 532}, -700 * progress, [&] { welcome(); });
+        if (progress < 1)
+            part(info, {25, 80, 370, 532}, -58 * progress, [&] { welcome(); });
         oval(center, 305, 294, 110, gold);
         if (!cfg.front)
             stageMarker();
@@ -443,8 +527,8 @@ struct SettingsView : Controls {
         center = actual;
         offsetX = 0;
         if (lastDrawer && progress > 0) {
-            float shift = 350 * (1 - progress);
-            part(card, {589, 74, 358, 560}, shift, [&] { panel(lastDrawer); });
+            float shift = 118 * (1 - progress);
+            part(card, cardBounds(), shift, [&] { panel(lastDrawer); });
             offsetX = shift;
         }
         background.flush();
@@ -467,6 +551,10 @@ struct SettingsView : Controls {
         bool full = dirty;
         if (dirty)
             decorate();
+        bool paintCard = (full || controlsDirty) && lastDrawer && progress > 0;
+        controlsDirty = false;
+        if (paintCard)
+            composeCard();
         bool frozen = snapshot || reduced || cfg.paused;
         int clip = playing < 0 ? 3 : playing;
         double phase = frozen ? .75 : floor(fmod(3 + time, 4.) * 30) / 120, weight = 1;
@@ -496,6 +584,7 @@ struct SettingsView : Controls {
                   quantize(gaze.hy),
                   !frozen};
         shot.settled = playing < 0 && !gaze.moving() && (progress == 0 || progress == 1);
+        unsigned previous = presented;
         Frame latest{};
         Surface *sprite = &hero;
         if (preview.active()) {
@@ -512,26 +601,48 @@ struct SettingsView : Controls {
             }
         } else
             shot.draw(vm, painter, hero);
+        // A 120 Hz control animation can outpace the preview worker. Leave
+        // its last image intact unless the pose or its opacity changed.
+        bool samePose = preview.active() && !full && previous == presented && sprite &&
+                        displayedOpacity == cfg.opacity;
+        displayedOpacity = cfg.opacity;
         int w = shot.width(), h = shot.height(), base = shot.baseline();
         RECT rect{0, 0, frame.w, frame.h};
         if (!full)
             rect = {LONG(ox + (x - 182) * scale), LONG(oy + 54 * scale), LONG(ox + (x + 182) * scale + 1),
                     LONG(oy + 375 * scale + 1)};
-        for (int y = rect.top; y < rect.bottom; y++) {
-            auto at = 4 * (y * frame.w + rect.left);
-            memcpy(frame.pixels + at, background.pixels + at, 4 * (rect.right - rect.left));
+        if (samePose)
+            SetRectEmpty(&rect);
+        else {
+            for (int y = rect.top; y < rect.bottom; y++) {
+                auto at = 4 * (y * frame.w + rect.left);
+                memcpy(frame.pixels + at, background.pixels + at, 4 * (rect.right - rect.left));
+            }
+            g = frame.canvas.get();
+            g->ResetTransform();
+            g->TranslateTransform(ox, oy);
+            g->ScaleTransform(scale, scale);
+            g->SetInterpolationMode(InterpolationModeHighQualityBicubic);
+            if (sprite)
+                image(*g, *sprite->bitmap, {x - w / 2, 298.f - base, float(w), float(h)},
+                      cfg.paused && playing < 0 ? .4f : cfg.opacity * .01f);
+            if (cfg.front)
+                stageMarker();
+            frame.flush();
         }
-        g = frame.canvas.get();
-        g->ResetTransform();
-        g->TranslateTransform(ox, oy);
-        g->ScaleTransform(scale, scale);
-        g->SetInterpolationMode(InterpolationModeHighQualityBicubic);
-        if (sprite)
-            image(*g, *sprite->bitmap, {x - w / 2, 298.f - base, float(w), float(h)},
-                  cfg.paused && playing < 0 ? .4f : cfg.opacity * .01f);
-        if (cfg.front)
-            stageMarker();
-        frame.flush();
+        if (paintCard) {
+            int left = int(roundf(ox + (cardBounds().X + offsetX) * scale));
+            int top = int(roundf(oy + cardBounds().Y * scale));
+            place(frame, liveCard, left, top, progress);
+            if (!full) {
+                if (samePose) {
+                    rect.left = left;
+                    rect.top = top;
+                }
+                rect.right = std::min<LONG>(frame.w, left + liveCard.w);
+                rect.bottom = std::min<LONG>(frame.h, top + liveCard.h);
+            }
+        }
         return rect;
     }
 };

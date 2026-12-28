@@ -40,4 +40,4 @@ foreach ($mode in 'self-test','render-settings','benchmark') {
 | `windows-settings/` | 14 张中文和英文设置预览图 |
 | `benchmark.txt` | 桌面与设置并发时的交付间隔、输入线程耗时、模型计算与绘制耗时的中位数和 P95 |
 
-性能测试使用离屏窗口，不包含显示器实际刷新延迟。请在同一台设备和相同缩放设置下比较不同构建。CI 把测试日志和截图分别保存在 `Windows-diagnostics-x64`、`Windows-diagnostics-x86` 和 `Windows-diagnostics-arm64` 中，保留 7 天。
+性能测试使用离屏窗口，不包含显示器实际刷新延迟。请在同一台设备和相同缩放设置下比较不同构建。在项目根目录运行 `.\scripts\test-windows.ps1` 可以构建本机版本并把日志和截图保留在 `dist/` 下。提交钩子使用临时目录，结束时会清理这些产物。

@@ -79,7 +79,7 @@ extension App {
     }
   }
 
-  private func testClips() throws {
+  private func testClips(_ motion: Motion) throws {
     var total = 0
     for (key, _) in motionClips {
       motion.reset()
@@ -579,8 +579,70 @@ extension App {
     quit()
   }
 
+  private func waitForPose() {
+    let start = now
+    while pendingPoses > 0 {
+      guard now - start < 5 else {
+        print("Motion worker timeout")
+        exit(1)
+      }
+      RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.002))
+    }
+  }
+
+  private func testTracking() {
+    let origin = NSPoint(x: 360, y: 280)
+    let destination = NSPoint(x: 395, y: 321)
+    selfTestPoint = origin
+    let presented = frames
+    drawFrame()
+    guard dot.frame.midX == origin.x, pendingPoses == 1, frames == presented else {
+      print("Hotspot update waited for pose rendering")
+      exit(1)
+    }
+    sleep()
+    // Mission Control can consume all mouseMoved notifications. Only the
+    // display sample sees the new location, including the first move from idle.
+    selfTestPoint = destination
+    refresh(clock!)
+    guard !sleeping, pendingPoses == 1, dot.frame.midX == destination.x,
+      dot.frame.midY == destination.y
+    else {
+      print("Missed display-only movement from sleep")
+      exit(1)
+    }
+    clock?.isPaused = true
+    waitForPose()
+    selfTestPoint = nil
+    print("Display-only pointer wake OK")
+    var count = 0, flashes = 0
+    var cursor = CursorVisibility(
+      hide: {
+        count += 1
+        return true
+      },
+      show: {
+        count -= 1
+        if count == 0 { flashes += 1 }
+      })
+    cursor.update(replace: true)
+    guard count == 1 else { exit(1) }
+    // The Dock can restore the arrow behind our back. Reacquire even if
+    // the visibility query is stale, without accumulating extra hides.
+    for _ in 0..<8 { cursor.update(replace: true, refresh: true) }
+    guard count == 1, flashes == 0 else {
+      print("Workspace changes briefly exposed the system arrow", flashes)
+      exit(1)
+    }
+    cursor.update(replace: false, refresh: true)
+    cursor.update(replace: false)
+    guard count == 0 else { exit(1) }
+    print("Cursor hide/show balance OK")
+  }
+
   func selfTest() {
     clock?.isPaused = true
+    waitForPose()
     guard let icon = status.button?.image, icon.isValid, !icon.isTemplate,
       icon.size == NSSize(width: 21, height: 21)
     else {
@@ -592,6 +654,7 @@ extension App {
       testControls()
       return
     }
+    testTracking()
     testGaze()
     testEmptyClip()
     testPreferences()
@@ -602,9 +665,12 @@ extension App {
     var t = 0.0
     do {
       try testSettingsChanges()
+      clock?.isPaused = true
+      waitForPose()
       try testCursorDot()
       testBusyCursor()
-      try testClips()
+      let motion = Motion()
+      try testClips(motion)
       if args.contains("--all-poses") { try testAllPoses() }
       for pet in Pet.all {
         motion.reset()
@@ -636,12 +702,13 @@ extension App {
     let frame = NSScreen.main!.frame
     let center = NSPoint(x: floor(frame.midX), y: floor(frame.midY))
     selfTestPoint = center
-    motion.reset()
+    resetMotion()
     drawFrame()
     if pointer != .system {
       guard dot.isVisible, dot.frame.midX == center.x, dot.frame.midY == center.y else { exit(1) }
       drawFrame(testPoint: center, testLeft: true)
       drawFrame(testPoint: NSPoint(x: center.x + 20, y: center.y), testLeft: true)
+      waitForPose()
       guard dragging && dot.isVisible == !dragYarn && ball.isVisible == dragYarn else { exit(1) }
       drawFrame()
       guard !dragging && dot.isVisible else { exit(1) }
@@ -655,8 +722,12 @@ extension App {
     print("occlusion fallback", blocked && !hidden)
     guard blocked && !hidden else { exit(1) }
     toggle()
+    waitForPose()
     guard paused && !dot.isVisible && !panel.isVisible else { exit(1) }
     toggle()
+    clock?.isPaused = true
+    waitForPose()
+    clock?.isPaused = false
     guard !paused && panel.isVisible else { exit(1) }
     print("pause/resume OK")
     testSleep()
@@ -689,7 +760,7 @@ extension App {
       DispatchQueue.main.asyncAfter(deadline: .now() + 1.05) {
         let count = self.frames - baseline
         print("sleep renders", count, "in 1.05 s")
-        guard (9...11).contains(count), self.clock?.isPaused == true else { exit(1) }
+        guard (9...11).contains(count), self.clock?.isPaused == false, self.sleepTimer != nil else { exit(1) }
         self.mouseActivity()
         print("resume cap", self.clock?.preferredFrameRateRange.maximum ?? 0)
         guard self.clock?.isPaused == false, self.sleepTimer == nil else { exit(1) }

@@ -12,8 +12,8 @@ const assets = [
 function verify(name, buffer) {
     if (!assets.includes(name)) throw Error('Unexpected file: '+name);
     if (name.endsWith('.dmg')) {
-        // The producing Mac also mounts both images, checks the code
-        // signatures and requires a single, matching Mach-O architecture.
+        // The local macOS hook mounts both images. Here only check the
+        // container trailer before publishing the release assets.
         if (buffer.length<512 || buffer.toString('ascii',buffer.length-512,buffer.length-508)!=='koly')
             throw Error('Missing DMG trailer: '+name);
         return;

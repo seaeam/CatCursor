@@ -343,3 +343,34 @@ test('profile gait keeps the near eye visible and a fall draws both spirals from
         for (const name of methods) delete paths[name];
     }
 });
+
+test('spider and crab turn as a pair of eyes, retaining both eye backs when facing away', () => {
+    const paths = vm.runInContext('samplePaths', world);
+    const ellipse = paths.ellipse;
+    let pupils, backs;
+    paths.ellipse = function(x, y, rx, ry, ...rest) {
+        if (this.fillStyle === '#25172C' && ry > 3) pupils.push([x, this.globalAlpha]);
+        if (rx === 6.6 && ry === 7.4) backs.push([x, y, this.globalAlpha]);
+        return ellipse.call(this, x, y, rx, ry, ...rest);
+    };
+    try {
+        for (const pet of ['crab','spider']) for (const lit of [true,false]) {
+            for (const clip of ['walk','run','idle']) for (let deg = -180; deg <= 180; deg += 4) {
+                pupils = []; backs = [];
+                world.samplePet(pet, clip, .25, 0, lit, '', 2, 1, deg*Math.PI/180);
+                const label = pet+' '+clip+' '+deg;
+                assert.equal(backs.length, 2, label+' sockets');
+                assert.ok(backs[1][0]-backs[0][0] >= 12 && backs.every(p=>p[2]===1), label);
+                assert.ok(pupils.length === 0 || pupils.length === 2, label+' unpaired pupil');
+                if (pupils.length) assert.equal(pupils[0][1], pupils[1][1], label);
+                if (Math.abs(deg) <= 90) assert.equal(pupils.length, 2, label);
+                if (Math.abs(deg) >= 150) {
+                    assert.equal(pupils.length, 0, label);
+                    assert.ok(backs.every(p=>p[1] < -12), label+' raised backs');
+                }
+            }
+        }
+    } finally {
+        delete paths.ellipse;
+    }
+});

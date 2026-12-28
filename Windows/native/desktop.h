@@ -180,6 +180,15 @@ struct Desktop {
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         return true;
     }
+    POINT lastMarker{};
+    void moveMarker(POINT pt) {
+        if (pt.x == lastMarker.x && pt.y == lastMarker.y)
+            return;
+        int x = int(round(pt.x - dot.w * .5f));
+        int y = int(round(pt.y - dot.h * (style == Paw ? .66f : .5f)));
+        if (SetWindowPos(dot.hwnd, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER))
+            lastMarker = pt;
+    }
     void pointer(const Config &c, POINT pt, bool carrying, CursorDot &cursor) {
         bool system = c.pointer >= Arrow || GetSystemMetrics(SM_REMOTESESSION);
         CURSORINFO info{sizeof(info)};
@@ -201,11 +210,11 @@ struct Desktop {
                 draw::marker(g, style, color, side * .5f / dpi, side * .5f / dpi, paw ? 32.f : 16.f);
                 dot.flush();
                 dot.show(x, y);
+                lastMarker = pt;
                 SetWindowPos(dot.hwnd, c.front ? HWND_TOPMOST : body.hwnd, 0, 0, 0, 0,
                              SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             } else
-                SetWindowPos(dot.hwnd, nullptr, int(round(x)), int(round(y)), 0, 0,
-                             SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER);
+                moveMarker(pt);
         }
         cursor.set(system ? 0 : c.everywhere ? 2 : 1);
     }

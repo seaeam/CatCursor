@@ -76,7 +76,7 @@ struct Frame {
 class Preview {
     std::mutex mutex;
     std::condition_variable wake;
-    std::optional<Shot> latest;
+    std::optional<Shot> latest, requested;
     std::deque<std::pair<Thumb, Shot>> queue;
     std::map<Thumb, Sprite> ready;
     Frame current{};
@@ -151,6 +151,7 @@ class Preview {
         std::lock_guard<std::mutex> hold(mutex);
         queue.clear();
         latest.reset();
+        requested.reset();
     }
     Sprite thumb(const Thumb &key, const Shot &shot) {
         std::lock_guard<std::mutex> hold(mutex);
@@ -168,8 +169,10 @@ class Preview {
     Frame request(const Shot &shot) {
         std::lock_guard<std::mutex> hold(mutex);
         check(!failed);
-        latest = shot;
-        wake.notify_one();
+        if (!requested || !requested->matches(shot)) {
+            requested = latest = shot;
+            wake.notify_one();
+        }
         return current;
     }
 };

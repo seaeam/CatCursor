@@ -468,7 +468,12 @@ const appearance = (() => {
         const sideView=turn*turn;
         const faceX=turn*(crab ? 8 : 12)+pose.head.yaw*4;
         const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
-        const depth=clamp((front+.4)*3,0,1);
+        // Rotate the paired eye housings up over the brow. Only the front
+        // surfaces (pupils, lids and mouth) disappear as the head turns away.
+        const u=clamp((front+.23)/.55,0,1);
+        const depth=u*u*(3-2*u);
+        const rear=1-depth;
+        const eyeY=crab ? -13-2*rear : -3+front*3-11*rear;
         // Keep the elbow connected to its shoulder in a swat or a tumble.
         // The underlying foot coordinates also contain the body rotation,
         // so take local-space gait offsets before rotating the whole rig.
@@ -557,40 +562,47 @@ const appearance = (() => {
                 spot(ctx,-turn*12,-3-front*6,22+r,17+r,shell(rim,-27,8));
                 spot(ctx,faceX,front*3,19+r,15+r,shell(rim,-15,16));
             }
-            if (depth>.05) {
-                for (const side of [-1,1]) {
-                    if (front<.32 && turn*side<0) continue;
-                    const x=faceX+side*(8-2*sideView), y=crab ? -13 : -2+front*3;
-                    if (crab) spot(ctx,x,y,6.6+r,7.4+r,rim ? white : fur);
-                    if (rim) continue;
-                    ctx.save();
-                    ctx.globalAlpha*=depth;
-                    if (!crab) spot(ctx,x+side*6,y-5,2,2,ink);
-                    const open=clamp(eyes.open,0,1);
-                    if (eyes.dizzy>.5) {
-                        spot(ctx,x,y,5.5,5.9,white);
-                        ctx.beginPath();
-                        for (let j=0;j<=30;j++) {
-                            const a=(j/30*4.3*Math.PI+eyes.phase)*side;
-                            const radius=.25+4.15*j/30;
-                            const px=x+Math.cos(a)*radius, py=y+Math.sin(a)*radius;
-                            if (j) ctx.lineTo(px,py);
-                            else ctx.moveTo(px,py);
-                        }
-                        ctx.strokeStyle=ink;
-                        ctx.lineWidth=1.25;
-                        ctx.stroke();
-                    } else if (open<.25 || eyes.happy>.5) {
-                        line(x-3.5,y,x,y+3,x+3.5,y,1.55,crab ? ink : white);
-                    } else {
-                        spot(ctx,x,y,5.3,5.9*open,white);
-                        const dx=(eyes.focus?.x ?? eyes.lookX)*1.1;
-                        const dy=(eyes.focus?.y ?? eyes.lookY)*1.1*open;
-                        spot(ctx,x+dx,y+dy,4.1,4.6*open,ink);
-                        spot(ctx,x+dx-1.4,y+dy-2*open,1.2,1.45*open,white);
-                    }
-                    ctx.restore();
+            for (const side of [-1,1]) {
+                const x=faceX+side*(8-1.35*sideView), y=eyeY;
+                if (crab || rear>0 || !rim) {
+                    const back = rim ? white : rear ? tint(fur,-.19*rear) : fur;
+                    spot(ctx,x,y,6.6+r,7.4+r,back,rim && !crab ? rear : 1);
                 }
+                if (rim) continue;
+                if (rear>0) {
+                    spot(ctx,x,y-1,5.5,5.7,fur,rear);
+                    spot(ctx,x-1.3,y-3.5,2.9,1.6,white,rear*(shaded ? .24 : .14),-.36);
+                }
+                if (!depth) continue;
+                ctx.save();
+                ctx.globalAlpha*=depth;
+                if (!crab) spot(ctx,x+side*6,y-5,2,2,ink);
+                const open=clamp(eyes.open,0,1);
+                if (eyes.dizzy>.5) {
+                    spot(ctx,x,y,5.5,5.9,white);
+                    ctx.beginPath();
+                    for (let j=0;j<=30;j++) {
+                        const a=(j/30*4.3*Math.PI+eyes.phase)*side;
+                        const radius=.25+4.15*j/30;
+                        const px=x+Math.cos(a)*radius, py=y+Math.sin(a)*radius;
+                        if (j) ctx.lineTo(px,py);
+                        else ctx.moveTo(px,py);
+                    }
+                    ctx.strokeStyle=ink;
+                    ctx.lineWidth=1.25;
+                    ctx.stroke();
+                } else if (open<.25 || eyes.happy>.5) {
+                    line(x-3.5,y,x,y+3,x+3.5,y,1.55,crab ? ink : white);
+                } else {
+                    const width=.36+.64*depth;
+                    const iris=x+turn*3*rear;
+                    spot(ctx,iris,y,5.3*width,5.9*open,white);
+                    const dx=(eyes.focus?.x ?? eyes.lookX)*1.1;
+                    const dy=(eyes.focus?.y ?? eyes.lookY)*1.1*open;
+                    spot(ctx,iris+dx*width,y+dy,4.1*width,4.6*open,ink);
+                    spot(ctx,iris+(dx-1.4)*width,y+dy-2*open,1.2*width,1.45*open,white);
+                }
+                ctx.restore();
             }
         }
         ctx.globalAlpha*=depth;

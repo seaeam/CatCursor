@@ -6,8 +6,14 @@ tag="v$version"
 repo="repos/$GITHUB_REPOSITORY"
 head=$(gh api "$repo/commits/main" --jq .sha)
 if [[ $head != "$GITHUB_SHA" ]]; then
-  echo "A newer main commit superseded this run."
-  exit 0
+  # Only a VERSION change starts another run. A normal push must not
+  # cancel the pending release of a commit that is still on main.
+  relation=$(gh api "$repo/compare/$GITHUB_SHA...$head" --jq .status)
+  current=$(gh api "$repo/contents/VERSION?ref=$head" --jq '.content | @base64d')
+  if [[ $relation != ahead || $current != "$version" ]]; then
+    echo "A newer main commit superseded this run."
+    exit 0
+  fi
 fi
 releases=$(gh api --paginate "$repo/releases?per_page=100" --jq '.[] | [.tag_name,.draft,.target_commitish] | @tsv')
 existing=$(awk -v tag="$tag" '$1 == tag {print $2}' <<< "$releases")
@@ -29,7 +35,7 @@ sha256sum "${packages[@]}" > SHA256SUMS
 sha256sum -c SHA256SUMS
 
 # Only reuse a partial draft created for this exact build. Never replace a
-# published asset or bind a release to a tag at an untested commit.
+# published asset or bind a release to a tag at a different commit.
 tags=$(gh api "$repo/git/matching-refs/tags/$tag" --jq '.[] | [.ref,.object.sha] | @tsv')
 target=$(awk -v ref="refs/tags/$tag" '$1 == ref {print $2}' <<< "$tags")
 if [[ -n $target && $target != "$GITHUB_SHA" ]]; then

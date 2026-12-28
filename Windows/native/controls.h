@@ -1,5 +1,6 @@
 #pragma once
 #include "preview.h"
+#include "animation.h"
 #include <map>
 #include <tuple>
 #include <shlwapi.h>
@@ -51,25 +52,6 @@ enum Id {
 struct Hit {
     RectF rect;
     int id;
-};
-struct Spring {
-    double x = 0, v = 0;
-    double step(double target, double dt, double response, double damping) {
-        if (dt < 0) {
-            x = target;
-            v = 0;
-            return x;
-        }
-        double omega = 6.28318530718 / response, k = omega * damping, f = omega * sqrt(1 - damping * damping);
-        double d = x - target, s = sin(f * dt) / f, c = cos(f * dt), decay = exp(-k * dt);
-        x = target + decay * (d * c + (v + k * d) * s);
-        v = decay * (v * c - (k * v + omega * omega * d) * s);
-        if (std::abs(x - target) < .0005 && std::abs(v) < .01) {
-            x = target;
-            v = 0;
-        }
-        return x;
-    }
 };
 struct Gaze {
     double x = 0, y = 0, hx = 0, hy = 0, vx = 0, vy = 0;
@@ -171,10 +153,11 @@ struct Controls {
         check(brand && brand->GetLastStatus() == Ok);
     }
     const wchar_t *tr(const wchar_t *zh, const wchar_t *en) const { return cfg.tr(zh, en); }
-    float spring(int id, float goal, double response = .32, double damping = .70) {
+    SliderDrag sliderDrag;
+    float spring(int id, float goal, Curve curve = snap) {
         auto [it, fresh] = springs.try_emplace(id);
         auto &s = it->second;
-        s.step(goal, (fresh || reduced || snapshot) ? -1 : dt, response, damping);
+        s.step(goal, (fresh || reduced || snapshot) ? -1 : dt, curve);
         if (s.x != goal || s.v)
             animating = true;
         return float(s.x);
@@ -253,10 +236,16 @@ struct Controls {
     }
     void pill(int id, RectF r, const wstring &text, float font = 14, int color = paper) {
         hit(id, r);
-        float d = spring(1000 + id, pressed == id ? 1.f : 0.f, .24, .65);
-        r.Inflate(-d * r.Width * .025f, -d * r.Height * .025f);
+        float d = spring(1000 + id, !reduced && pressed == id ? 1.f : 0.f, press);
+        // Transform the button, keeping font cache keys independent of time.
+        auto state = g->Save();
+        float x = r.X + r.Width / 2, y = r.Y + r.Height / 2;
+        g->TranslateTransform(x, y);
+        g->ScaleTransform(1 - .05f * d, 1 - .05f * d);
+        g->TranslateTransform(-x, -y);
         box(r, r.Height / 2, hover == id ? mix(color, 0xffffff, .65f) : color);
-        label(text, r.X + 6, r.Y + r.Height / 2, r.Width - 12, font * (1 - .05f * d), true, black, true);
+        label(text, r.X + 6, y, r.Width - 12, font, true, black, true);
+        g->Restore(state);
     }
     // Cached cards contain the labels. Knobs, tracks and slider percentages
     // are composited separately, so dragging a control never rerenders a page.
@@ -265,17 +254,31 @@ struct Controls {
         float x, y, clip;
         bool on, big;
     };
-    std::vector<Overlay> *collecting = nullptr;
-    void toggle(int id, float x, float y, bool on, bool big = false) {
+    struct Segment {
+        int first, index;
+        RectF rect;
+        float clip;
+        std::vector<const wchar_t *> names;
+    };
+    struct Overlays {
+        std::vector<Overlay> controls;
+        std::vector<Segment> segments;
+    };
+    Overlays *collecting = nullptr;
+    void toggle(int id, float x, float y, bool on, bool big = false, float alpha = 1) {
         if (collecting) {
-            collecting->push_back({id, x, y + offsetY, clipTop, on, big});
+            collecting->controls.push_back({id, x, y + offsetY, clipTop, on, big});
             return;
         }
         float t = spring(id, on ? 1.f : 0.f), h = big ? 37.f : 27.f, w = big ? 63.f : 45.f;
-        box({x - w, y - h / 2, w, h}, h / 2, mix(0xa6a6a6, gold, std::clamp(t, 0.f, 1.f)));
+        int opacity = int(255 * std::clamp(alpha, 0.f, 1.f));
+        box({x - w, y - h / 2, w, h}, h / 2, mix(0xa6a6a6, gold, std::clamp(t, 0.f, 1.f)), opacity);
         float cx = x - w + h / 2 + t * (w - h), d = big ? 31.f : 21.f;
-        oval(cx, y, d, d, paper);
-        oval(cx, y, d - 10 + (big ? 0 : 2), d - 10 + (big ? 0 : 2), 0x050505);
+        oval(cx, y + 1, d + 1, d + 1, black, opacity / 10);
+        oval(cx, y, d, d, 0xffffff, opacity);
+        oval(cx, y, d - 10 + (big ? 0 : 2), d - 10 + (big ? 0 : 2), 0x050505, opacity);
+        if (pressed == id)
+            box({x - w, y - h / 2, w, h}, h / 2, gray, 56);
     }
     void row(int id, float y, float h, const wchar_t *title, const wchar_t *hint, bool on) {
         hit(id, {633, y, 275, h});
@@ -290,23 +293,30 @@ struct Controls {
         label(title, 649, y, 145, 14.5f);
         hit(id, {638, y + 12, 265, 34});
         if (collecting) {
-            collecting->push_back({id, 649, y + offsetY, clipTop, false, false});
+            collecting->controls.push_back({id, 649, y + offsetY, clipTop, false, false});
             return;
         }
         track(id, y, value, min);
     }
     void track(int id, float y, int value, int min) {
         label(std::to_wstring(value) + L"%", 852, y, 45, 14.5f, false, muted);
-        float x = 649 + 243.f * (value - min) / (100 - min);
+        float x = SliderDrag::center(value, min);
         box({649, y + 26, 243, 6}, 3, 0xd2d2d2);
         if (x > 649)
             box({649, y + 26, x - 649, 6}, 3, gold);
-        float side = 23 + spring(id, pressed == id ? 4.f : 0.f);
+        float lift = spring(id, !reduced && pressed == id ? 1.f : 0.f, press);
+        float side = 24 * (1 + .18f * lift);
+        oval(x, y + 30 + 2 * lift, side + 2, side + 2, black, int(20 + 30 * lift));
         oval(x, y + 29, side, side, paper);
-        oval(x, y + 29, side - 7, side - 7, 0x050505);
+        oval(x, y + 29, side * 2 / 3, side * 2 / 3, 0x050505);
     }
-    void segment(int first, int index, RectF r, std::initializer_list<const wchar_t *> names) {
-        box(r, r.Height / 2, first == Lang ? 0xe1e1e1 : gray);
+    void segment(int first, int index, RectF r, const std::vector<const wchar_t *> &names) {
+        if (collecting) {
+            RectF placed = r;
+            placed.Y += offsetY;
+            collecting->segments.push_back({first, index, placed, clipTop, names});
+        } else
+            box(r, r.Height / 2, first == Lang ? 0xe1e1e1 : gray);
         float w = (r.Width - 6) / names.size(), x = r.X + 3, chosen = x + index * w, sw = w;
         auto width = [&](int i) {
             constexpr float widths[] = {46, 46, 59, 75, 43};
@@ -316,14 +326,21 @@ struct Controls {
         for (int j = 0; j < index; j++)
             chosen += width(j);
         sw = width(index);
-        float left = spring(2000 + first, chosen, .38, .81);
-        box({left, r.Y + 3, spring(3000 + first, sw, .38, .81), r.Height - 6}, 19, paper, 255, 1);
+        if (!collecting) {
+            float left = spring(2000 + first, chosen, slide);
+            box({left, r.Y + 3, spring(3000 + first, sw, slide), r.Height - 6}, 19, paper, 255, 1);
+        }
         int i = 0;
         for (auto s : names) {
             float item = width(i);
-            hit(first + i, {x, r.Y, item, r.Height});
-            label(s, x + 3, r.Y + r.Height / 2, item - 6, first == Group ? 12.4f : 13.5f, i == index, black,
-                  true);
+            if (collecting)
+                hit(first + i, {x, r.Y, item, r.Height});
+            else {
+                if (focus == first + i)
+                    box({x, r.Y, item, r.Height}, 12, 0, 0, 2, gold);
+                label(s, x + 3, r.Y + r.Height / 2, item - 6, first == Group ? 12.4f : 13.5f,
+                      i == index, black, true);
+            }
             x += item;
             ++i;
         }

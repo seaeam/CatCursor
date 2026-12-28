@@ -11,15 +11,29 @@ struct Window : SettingsView {
     Shared *shared = nullptr;
     bool done = false, error = false, tracking = false;
     double deadline = 0;
+    int refreshRate = 60;
+    void updateRate() {
+        MONITORINFOEX monitor{};
+        monitor.cbSize = sizeof(monitor);
+        DEVMODE mode{};
+        mode.dmSize = sizeof(mode);
+        if (GetMonitorInfo(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor) &&
+            EnumDisplaySettings(monitor.szDevice, ENUM_CURRENT_SETTINGS, &mode))
+            refreshRate = std::clamp(int(mode.dmDisplayFrequency), 60, 120);
+    }
+    double interval() const {
+        int cap = cfg.lowPower ? 60 : refreshRate;
+        if (dirty || controlsDirty || pressed || transitionTop)
+            return 1. / cap;
+        return 1. / ((playing >= 0 || gaze.moving()) ? 60 : 30);
+    }
     void publish() {
         if (pressed == Volume || pressed == Opacity)
-            dirty = true;
+            controlsDirty = true;
         else
             invalidate();
-        if (!shared)
-            return;
-        shared->store(cfg);
-        PostMessage(shared->control, changed, 0, 0);
+        if (shared)
+            shared->publish(cfg);
     }
     void sync() {
         auto next = shared->snapshot();
@@ -105,10 +119,16 @@ struct Window : SettingsView {
             cfg.pet = id - Pet;
             playing = -1;
         } else if (id >= Tab && id < Tab + 3) {
+            if (tab == id - Tab)
+                return;
+            transition(211);
             tab = id - Tab;
             resetScroll();
             return;
         } else if (id >= Group && id < Group + 5) {
+            if (family == id - Group)
+                return;
+            transition(211);
             family = id - Group;
             resetScroll();
             return;
@@ -212,7 +232,7 @@ struct Window : SettingsView {
             return;
         int min = pressed == Volume ? 0 : 10;
         int &value = pressed == Volume ? cfg.volume : cfg.opacity;
-        int update = min + int(std::round(std::clamp((x - offsetX - 649) / 243.f, 0.f, 1.f) * (100 - min)));
+        int update = sliderDrag.valueAt(x - offsetX, min);
         if (value != update) {
             value = update;
             publish();
@@ -278,6 +298,10 @@ struct Window : SettingsView {
             dirty = true;
             return 0;
         }
+        case WM_DISPLAYCHANGE:
+        case WM_EXITSIZEMOVE:
+            updateRate();
+            return 0;
         case WM_DPICHANGED: {
             RECT r = *reinterpret_cast<RECT *>(lp);
             SetWindowPos(hwnd, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
@@ -338,6 +362,9 @@ struct Window : SettingsView {
             dirty = true;
             if (pressed) {
                 SetCapture(hwnd);
+                if (pressed == Volume || pressed == Opacity)
+                    sliderDrag.begin(pt.X - offsetX, pressed == Volume ? cfg.volume : cfg.opacity,
+                                     pressed == Volume ? 0 : 10);
                 drag(pt.X);
             } else if (pt.Y >= 0 && pt.Y < 78 && pt.X < 540) {
                 ReleaseCapture();
@@ -411,6 +438,7 @@ struct Window : SettingsView {
     void run(Shared &data, HINSTANCE instance, bool show) {
         shared = &data;
         create(instance);
+        updateRate();
         data.window = hwnd;
         sync();
         if (show)
@@ -440,16 +468,21 @@ struct Window : SettingsView {
                 }
                 double t = now();
                 bool live = (!cfg.paused && !reduced) || playing >= 0;
-                if ((dirty || live) && t >= deadline) {
+                // Don't wait for the next 30 Hz breathing frame after input.
+                if (dirty || controlsDirty)
+                    deadline = std::min(deadline, lastTick + interval());
+                if ((dirty || controlsDirty || live) && t >= deadline) {
                     POINT p{};
                     GetCursorPos(&p);
                     ScreenToClient(hwnd, &p);
                     auto area = render(t, local(p.x, p.y));
-                    InvalidateRect(hwnd, &area, FALSE);
-                    UpdateWindow(hwnd);
-                    deadline = t + 1. / ((dirty || playing >= 0 || gaze.moving()) ? 60 : 30);
+                    if (!IsRectEmpty(&area)) {
+                        InvalidateRect(hwnd, &area, FALSE);
+                        UpdateWindow(hwnd);
+                    }
+                    deadline = nextFrame(deadline, t, interval());
                 }
-                if (dirty || live)
+                if (dirty || controlsDirty || live)
                     delay = DWORD(std::max(0., ceil((deadline - now()) * 1000)));
             }
             DWORD count = 0;

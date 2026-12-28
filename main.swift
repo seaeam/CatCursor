@@ -102,6 +102,7 @@ func overlay(_ rect: NSRect, level: Int) -> NSPanel {
   panel.isOpaque = false
   panel.hasShadow = false
   panel.hidesOnDeactivate = false
+  panel.canHide = false
   panel.ignoresMouseEvents = true
   panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
   panel.level = .init(rawValue: Int(CGWindowLevelForKey(.cursorWindow)) + level)
@@ -138,10 +139,31 @@ enum Pointer: String, CaseIterable {
   case both = "系统指针和黑点"
 }
 
+// Quartz counts hides. Balance our one outstanding hide on every renewal
+// and never issue a show for a cursor hidden by another application.
+struct CursorVisibility {
+  var hide: () -> Bool = { CGDisplayHideCursor(0) == .success }
+  var show: () -> Void = { CGDisplayShowCursor(0) }
+  var hidden = false
+
+  mutating func update(replace: Bool, refresh: Bool = false) {
+    if !replace {
+      if hidden { show() }
+      hidden = false
+    } else if !hidden {
+      hidden = hide()
+    } else if refresh && hide() {
+      // Acquire first so a normal activation never flashes the system arrow.
+      show()
+    }
+  }
+}
+
 final class App: NSObject, NSApplicationDelegate {
   private lazy var benchmark = SettingsBenchmark(app: self)
   let testSuite =
     (CommandLine.arguments.contains("--self-test")
+      || CommandLine.arguments.contains("--benchmark-pointer")
       || CommandLine.arguments.contains("--benchmark-settings"))
     ? "CatCursor.Tests." + UUID().uuidString : nil
   lazy var defaults: UserDefaults = testSuite.flatMap { UserDefaults(suiteName: $0) } ?? .standard
@@ -153,21 +175,40 @@ final class App: NSObject, NSApplicationDelegate {
   let ball = overlay(NSRect(x: 0, y: 0, width: 300, height: 300), level: -1)
   let body = Drawing(frame: NSRect(x: 0, y: 0, width: 300, height: 300))
   let wool = Drawing(frame: NSRect(x: 0, y: 0, width: 300, height: 300))
-  let motion = Motion()
+  // Keep all desktop JavaScript on one serial queue. The main thread owns
+  // windows, input and completion state and never waits on a display tick.
+  private let motion = Motion()
+  private let poseQueue = DispatchQueue(label: "CatCursor.motion", qos: .userInteractive)
+  private var generation = 0
+  private var missedTick = false
+  private(set) var pendingPoses = 0
+
+  func clipInfo(_ name: String) throws -> (frames: Int, duration: Double, loop: Bool) {
+    try poseQueue.sync { try motion.clipInfo(name) }
+  }
+
+  func resetMotion() {
+    generation += 1
+    missedTick = false
+    poseQueue.async { [motion] in motion.reset() }
+  }
   let volume = OutputVolume()
   let sounds = PetSounds()
   var remote = RemoteInput()
   lazy var supported = enableBackgroundCursor()
   let visible = dlsym(dlopen(nil, 0), "CGCursorIsVisible").map {
-    unsafeBitCast($0, to: (@convention(c) () -> Bool).self)
+    unsafeBitCast($0, to: (@convention(c) () -> boolean_t).self)
   }
-  var hidden = false, paused = false, sleeping = false, turning = false
+  private var cursor = CursorVisibility()
+  var hidden: Bool { cursor.hidden }
+  var paused = false, sleeping = false, turning = false
   var dragging = false, blocked = false
   private var interactingWithSettings = false
   var pressOrigin: NSPoint?
   var screen: NSRect?
   var monitors = [Any]()
   var clock: CADisplayLink?
+  private var clockScreen: NSScreen?
   var sleepTimer: Timer?, sessionTimer: Timer?
   var settings: NSWindow?
   lazy var preferences = SettingsModel(self)
@@ -199,7 +240,7 @@ final class App: NSObject, NSApplicationDelegate {
   var soundEnabled: Bool { defaults.bool(forKey: "sounds") && !testing }
   let args = CommandLine.arguments
   var testing: Bool {
-    args.contains("--self-test") || args.contains("--benchmark-drag")
+    args.contains("--self-test") || args.contains("--benchmark-drag") || pointerBenchmark
       || args.contains("--benchmark") || args.contains("--benchmark-settings")
   }
   var now: Double { ProcessInfo.processInfo.systemUptime }
@@ -222,7 +263,8 @@ final class App: NSObject, NSApplicationDelegate {
     ])
     // Compile the hot geometry paths before the first display tick, including
     // pressure on the paws and yarn. Discard these synthetic samples entirely.
-    motion.prepare(coat: pet.key, scale: defaults.double(forKey: "scale"))
+    let initialCoat = pet.key, initialScale = defaults.double(forKey: "scale")
+    poseQueue.async { [motion] in motion.prepare(coat: initialCoat, scale: initialScale) }
     let menuIcon = NSImage(named: "AppIcon")?.copy() as? NSImage
     menuIcon?.size = NSSize(width: 21, height: 21)
     menuIcon?.accessibilityDescription = "猫猫光标"
@@ -268,20 +310,18 @@ final class App: NSObject, NSApplicationDelegate {
       self.drawFrame(up ? "up" : "down")
     }
     volume.start()
-    // The self-test deliberately orders the panel out. Its clock must keep ticking while hidden.
-    if args.contains("--self-test"), let display = NSScreen.main {
-      clock = display.displayLink(target: self, selector: #selector(refresh(_:)))
-    } else {
-      clock = panel.displayLink(target: self, selector: #selector(refresh(_:)))
+    for name in [NSWorkspace.didActivateApplicationNotification,
+                 NSWorkspace.activeSpaceDidChangeNotification] {
+      NSWorkspace.shared.notificationCenter.addObserver(
+        self, selector: #selector(workspaceChanged), name: name, object: nil)
     }
-    clock?.add(to: .main, forMode: .common)
     apply()
     if (!status.isVisible || args.contains("--settings")) && !testing && !openedAtLogin {
       openSettings()
     }
     if args.contains("--benchmark-settings") { benchmark.run() }
     if args.contains("--self-test") {
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.selfTest() }
+      Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { _ in self.selfTest() }
     }
   }
 
@@ -299,6 +339,7 @@ final class App: NSObject, NSApplicationDelegate {
 
   func applicationDidChangeScreenParameters(_ notification: Notification) {
     screen = nil
+    clockScreen = nil
     if !paused {
       wake()
       drawFrame()
@@ -308,6 +349,7 @@ final class App: NSObject, NSApplicationDelegate {
   func applicationWillTerminate(_ note: Notification) {
     paused = true
     NotificationCenter.default.removeObserver(self)
+    NSWorkspace.shared.notificationCenter.removeObserver(self)
     sessionTimer?.invalidate()
     clock?.invalidate()
     volume.stop()
@@ -332,10 +374,19 @@ final class App: NSObject, NSApplicationDelegate {
     if sleeping && !testing && NSEvent.mouseLocation != lastPosition { mouseActivity() }
   }
 
-  // Hide the real arrow only while the replacement itself is visible.
-  // During a drag the animal is the replacement. Never wait for a new frame
-  // to give the pointer back when WindowServer suppresses our windows.
-  @objc func visibilityChanged() {
+  @objc func workspaceChanged() {
+    guard !paused, !testing else { return }
+    mouseActivity()
+    // Dock app activation and Space changes can reset the cursor even
+    // when the visibility API still reports our previous hide.
+    syncCursor(refresh: true)
+  }
+
+  @objc func visibilityChanged() { syncCursor() }
+
+  // Check the actual replacement. The pet can be temporarily occluded by
+  // the Dock while the dot is still on screen. During yarn drags use the pet.
+  private func syncCursor(refresh: Bool = false) {
     guard !paused else {
       releaseCursor()
       return
@@ -343,27 +394,34 @@ final class App: NSObject, NSApplicationDelegate {
     let replacement = carryingYarn ? panel : dot
     blocked =
       !panel.isVisible || !replacement.isVisible || !replacement.occlusionState.contains(.visible)
-      || !panel.occlusionState.contains(.visible)
     if keepPointer || testing {
       releaseCursor()
       return
     }
     guard supported else { return }
-    if hidden && visible?() == true { releaseCursor() }
-    if !hidden { hidden = CGDisplayHideCursor(0) == .success }
+    if hidden && visible?() == 1 { releaseCursor() }
+    cursor.update(replace: true, refresh: refresh)
   }
   func releaseCursor() {
-    if hidden {
-      CGDisplayShowCursor(0)
-      hidden = false
-    }
+    cursor.update(replace: false)
+  }
+
+  // Track the screen under the hotspot even if Mission Control takes the
+  // animal window off the display. Rebind when crossing monitors.
+  private func followDisplay(_ display: NSScreen) {
+    guard clockScreen != display else { return }
+    clock?.invalidate()
+    clockScreen = display
+    clock = display.displayLink(target: self, selector: #selector(refresh(_:)))
+    configureRate()
+    clock?.add(to: .main, forMode: .common)
   }
 
   func configureRate() {
-    let cap: Float = lowPower ? 60 : 120
+    let cap: Float = lowPower || sleeping ? 60 : 120
     clock?.preferredFrameRateRange = CAFrameRateRange(
       minimum: min(cap, 60), maximum: cap, preferred: cap)
-    clock?.isPaused = paused || sleeping
+    clock?.isPaused = paused
     statsStart = 0
     frames = 0
     worst = 0
@@ -387,7 +445,9 @@ final class App: NSObject, NSApplicationDelegate {
   func apply() {
     if !testing { shortcut.register(defaults.integer(forKey: "hotkey")) }
     sounds.gain = defaults.float(forKey: "soundVolume")
-    motion.configure(coat: pet.key, shading: defaults.bool(forKey: "shading"), color: customColor)
+    let coat = pet.key, shading = defaults.bool(forKey: "shading"), color = customColor
+    generation += 1
+    poseQueue.async { [motion] in motion.configure(coat: coat, shading: shading, color: color) }
     let paw = pointer == .paw
     let side: CGFloat = paw ? 32 : CursorDot.diameter
     dot.setContentSize(NSSize(width: side, height: side))
@@ -436,7 +496,7 @@ final class App: NSObject, NSApplicationDelegate {
     panel.orderOut(nil)
     dot.orderOut(nil)
     ball.orderOut(nil)
-    motion.reset()
+    resetMotion()
   }
 
   @objc func quit() { NSApp.terminate(nil) }
@@ -448,6 +508,8 @@ final class App: NSObject, NSApplicationDelegate {
       interactingWithSettings = false
     }
     guard !paused, !testing else { return }
+    // Position the hotspot before processing queued gesture samples.
+    if !carryingYarn && dot.isVisible { moveDot(NSEvent.mouseLocation) }
     let before = remote.active
     remote.inspect(e)
     if before != remote.active { menu() }
@@ -460,7 +522,10 @@ final class App: NSObject, NSApplicationDelegate {
         e.cgEvent?.unflippedLocation
         ?? e.window?.convertPoint(toScreen: e.locationInWindow) ?? e.locationInWindow
       if screen.contains(sample) {
-        motion.move(x: sample.x - screen.minX, y: screen.maxY - sample.y, time: e.timestamp)
+        let time = e.timestamp
+        poseQueue.async { [motion] in
+          motion.move(x: sample.x - screen.minX, y: screen.maxY - sample.y, time: time)
+        }
       }
     }
     switch e.type {
@@ -469,7 +534,8 @@ final class App: NSObject, NSApplicationDelegate {
       else { return }
       let unit: CGFloat = e.hasPreciseScrollingDeltas ? 1 : 16
       // The rig integrates wheel deltas once per frame, including momentum events.
-      motion.scroll(dx: -e.scrollingDeltaX * unit, dy: -e.scrollingDeltaY * unit, time: e.timestamp)
+      let dx = -e.scrollingDeltaX * unit, dy = -e.scrollingDeltaY * unit, time = e.timestamp
+      poseQueue.async { [motion] in motion.scroll(dx: dx, dy: dy, time: time) }
     case .leftMouseDown:
       drawFrame(
         defaults.bool(forKey: "reactClicks")
@@ -477,28 +543,54 @@ final class App: NSObject, NSApplicationDelegate {
     case .rightMouseDown: if defaults.bool(forKey: "reactClicks") { drawFrame("right") }
     case .otherMouseDown:
       if e.buttonNumber == 2 && defaults.bool(forKey: "reactClicks") { drawFrame("both") }
-    case .leftMouseUp: drawFrame()
-    default:
-      if !carryingYarn && pointer != .system { moveDot(NSEvent.mouseLocation) }
+    case .leftMouseUp:
+      drawFrame()
+      // The Dock can also reopen the already-active application.
+      let atScreenEdge = clockScreen?.visibleFrame.contains(NSEvent.mouseLocation) == false
+      DispatchQueue.main.async { [weak self] in self?.syncCursor(refresh: atScreenEdge) }
+    default: break
     }
   }
 
+  private let pointerBenchmark = CommandLine.arguments.contains("--benchmark-pointer")
+  private var markerIntervals = [Double]()
+  private var lastMarkerTime = 0.0
+
   @objc func refresh(_ link: CADisplayLink) {
-    guard !paused, !sleeping else { return }
-    if lowPower && now - lastFrame < 1.0 / 60 - 0.002 { return }
-    if args.contains("--benchmark-drag") || args.contains("--benchmark-settings") {
-      let t = link.timestamp
-      drawFrame(
-        testPoint: NSPoint(x: 650 + 220 * sin(t * 3), y: 480 + 100 * cos(t * 2)), testLeft: true)
-    } else {
-      drawFrame()
+    guard !paused else { return }
+    // System UI can consume global mouse events. Sample just the position
+    // while asleep, leaving the expensive idle animation on its 10 Hz timer.
+    let simulateDrag = args.contains("--benchmark-drag") || args.contains("--benchmark-settings")
+    let point = simulateDrag || pointerBenchmark
+      ? NSPoint(x: 650 + 220 * sin(link.timestamp * 3), y: 480 + 100 * cos(link.timestamp * 2))
+      : selfTestPoint ?? NSEvent.mouseLocation
+    if sleeping {
+      guard point != lastPosition else { return }
+      mouseActivity()
     }
+    // Coalesce display ticks, never clicks, drops or wheel samples. Even
+    // when a pose is expensive the hotspot follows the latest position.
+    if pendingPoses > 0 {
+      if !carryingYarn && dot.isVisible { moveDot(point) }
+      missedTick = true
+      return
+    }
+    missedTick = false
+    if lowPower && now - lastFrame < 1.0 / 60 - 0.002 { return }
+    drawFrame(testPoint: point, testLeft: simulateDrag ? true : pointerBenchmark ? false : nil)
   }
 
   func moveDot(_ p: NSPoint) {
     // The white center of the paw pad is 8/50 of the icon below its midpoint.
     let anchor = (dot.contentView as? CursorDot)?.paw == true ? 0.34 : 0.5
-    dot.setFrameOrigin(NSPoint(x: p.x - dot.frame.width / 2, y: p.y - dot.frame.height * anchor))
+    let origin = NSPoint(x: p.x - dot.frame.width / 2, y: p.y - dot.frame.height * anchor)
+    guard dot.frame.origin != origin else { return }
+    dot.setFrameOrigin(origin)
+    if pointerBenchmark {
+      let t = now
+      if lastMarkerTime > 0 { markerIntervals.append((t - lastMarkerTime) * 1000) }
+      lastMarkerTime = t
+    }
   }
   func show(_ commands: [Double], in view: Drawing, on window: NSPanel, screen: NSRect) {
     guard commands.count > 5 else {
@@ -518,17 +610,21 @@ final class App: NSObject, NSApplicationDelegate {
   ) {
     guard !paused else { return }
     let p = testPoint ?? selfTestPoint ?? NSEvent.mouseLocation
-    let display = NSScreen.screens.first(where: { $0.frame.contains(p) })
-    guard let frame = display?.frame ?? screen ?? NSScreen.main?.frame
-    else { return }
+    if !carryingYarn && dot.isVisible { moveDot(p) }
+    let display = clockScreen?.frame.contains(p) == true ? clockScreen :
+      NSScreen.screens.first(where: { $0.frame.contains(p) }) ?? clockScreen ?? NSScreen.main
+    guard let display else { return }
+    followDisplay(display)
+    let frame = display.frame
     let t = now
     let dt = screen == frame ? min(0.15, max(0.0001, t - lastFrame)) : 1.0 / 60
     lastFrame = t
+    if p != lastPosition { mouseActivity() }
     lastPosition = p
     if screen != frame {
       screen = frame
-      pixelRatio = display?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1
-      motion.reset()
+      pixelRatio = display.backingScaleFactor
+      resetMotion()
       sounds.stop()
       turning = false
     }
@@ -554,17 +650,40 @@ final class App: NSObject, NSApplicationDelegate {
     textInput = !defaults.bool(forKey: "showEverywhere") && busyCursor.overText
     if carryingYarn || pointer == .system || textInput {
       if dot.isVisible { dot.orderOut(nil) }
-    } else {
+    } else if !dot.isVisible {
       moveDot(p)
-      if !dot.isVisible { dot.orderFrontRegardless() }
+      dot.orderFrontRegardless()
     }
     let command = dragging ? (carryingYarn ? "drag" : "hold") : (wasDragging ? "drop" : action)
     let animal = pet
+    syncCursor()
+    let scale = defaults.double(forKey: "scale"), ratio = pixelRatio, token = generation
+    pendingPoses += 1
+    poseQueue.async { [motion, weak self] in
+      let result = Result {
+        try motion.next([
+          t * 1000, dt, p.x - frame.minX, frame.maxY - p.y, frame.width, frame.height,
+          animal.key, scale, command, 0, 0, ratio, loading,
+        ])
+      }
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        self.pendingPoses -= 1
+        guard !self.paused, token == self.generation else { return }
+        self.present(result, animal: animal, command: command, frame: frame, sampled: t)
+        if self.missedTick, self.pendingPoses == 0, let link = self.clock, !link.isPaused {
+          self.refresh(link)
+        }
+      }
+    }
+  }
+
+  private func present(
+    _ result: Result<([Double], [Double]), Error>, animal: Pet, command: String,
+    frame: NSRect, sampled t: Double
+  ) {
     do {
-      let (a, b) = try motion.next([
-        t * 1000, dt, p.x - frame.minX, frame.maxY - p.y, frame.width, frame.height,
-        animal.key, defaults.double(forKey: "scale"), command, 0, 0, pixelRatio, loading,
-      ])
+      let (a, b) = try result.get()
       show(a, in: body, on: panel, screen: frame)
       show(b, in: wool, on: ball, screen: frame)
       visibilityChanged()
@@ -580,7 +699,7 @@ final class App: NSObject, NSApplicationDelegate {
         sounds.call(animal, up: command != "down")
       }
       if a[3] == 1 && t >= activeUntil { sleep() } else { wake() }
-      stats(t)
+      stats(now)
     } catch {
       paused = true
       restore()
@@ -607,7 +726,12 @@ final class App: NSObject, NSApplicationDelegate {
         format: language("%.1f FPS · 最长帧间隔 %.1f ms", "%.1f FPS · Longest frame %.1f ms"),
         Double(frames) / (t - statsStart), worst * 1000)
       status.button?.toolTip = report
-      if args.contains("--benchmark-drag") || args.contains("--benchmark") {
+      if args.contains("--benchmark-drag") || args.contains("--benchmark") || pointerBenchmark {
+        if pointerBenchmark, !markerIntervals.isEmpty {
+          let ordered = markerIntervals.sorted()
+          print(String(format: "Marker updates %d, P95 %.1f ms, max %.1f ms", ordered.count,
+                       ordered[ordered.count * 95 / 100], ordered.last!))
+        }
         print(report)
         quit()
       }

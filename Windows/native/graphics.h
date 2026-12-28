@@ -115,6 +115,11 @@ struct Painter {
     Scan scan;
     std::array<Coverage, 16> masks;
     std::vector<PointF> curves;
+    struct State {
+        GraphicsState state;
+        int depth;
+    };
+    std::vector<State> stack;
     void fill(Surface &dest, GraphicsPath &path, const Coverage *clip, int color, float opacity,
               const Gradient *grad = nullptr) {
         auto &g = *dest.canvas;
@@ -151,12 +156,9 @@ struct Painter {
         g.TranslateTransform(x, y);
         g.ScaleTransform(scale, scale);
         GraphicsPath path(FillModeWinding);
-        struct State {
-            GraphicsState state;
-            int depth;
-        };
-        std::vector<State> stack;
+        stack.clear();
         int depth = 0;
+        bool filled = false;
         auto clip = [&]() -> Coverage * { return depth ? &masks[depth - 1] : nullptr; };
         PointF current{}, start{};
         const double *p = d + 5;
@@ -170,6 +172,11 @@ struct Painter {
         auto rule = [&]() { path.SetFillMode(num() ? FillModeAlternate : FillModeWinding); };
         while (p < end) {
             int opcode = int(*p++);
+            // Only save() preserves the just-filled geometry, transform and
+            // parent clip. Every other command invalidates the scratch mask.
+            bool reuse = filled && opcode == 15 && path.GetFillMode() == (*p ? FillModeAlternate : FillModeWinding);
+            if (opcode != 1)
+                filled = false;
             switch (opcode) {
             case 1:
                 stack.push_back({g.Save(), depth});
@@ -273,7 +280,10 @@ struct Painter {
             case 15: {
                 rule();
                 check(depth < 14);
-                scan.raster(path, g, masks[depth], dest.w, dest.h, clip());
+                if (reuse)
+                    std::swap(masks[depth], masks.back());
+                else
+                    scan.raster(path, g, masks[depth], dest.w, dest.h, clip());
                 ++depth;
                 break;
             }
@@ -282,6 +292,7 @@ struct Painter {
                 int rgb = int(*p++);
                 float alpha = num();
                 fill(dest, path, clip(), rgb, alpha);
+                filled = true;
                 break;
             }
             case 17: {

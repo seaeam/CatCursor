@@ -20,7 +20,8 @@ struct App {
     std::filesystem::path prefs;
     bool held = false, drag = false, carrying = false, dirty = true, quit = false, failed = false,
          added = false, showOnCreate = false;
-    POINT down{};
+    POINT down{}, latestPointer{};
+    bool pointerMoved = false;
     wstring action;
     double fps = 0, saveAt = 0;
     int frames = 0;
@@ -69,7 +70,7 @@ struct App {
         for (HWND w : {desktop.body.hwnd, desktop.dot.hwnd, desktop.ball.hwnd})
             SetWindowDisplayAffinity(w, cfg.captures ? WDA_NONE : 0x11);
     }
-    void apply(Config next) {
+    void apply(Config next, bool fromPanel = false) {
         Config old = cfg;
         cfg = next;
         if (old.hotkey != cfg.hotkey)
@@ -99,6 +100,8 @@ struct App {
         saveAt = now() + .25;
         if (cfg.paused)
             save();
+        if (fromPanel && cfg.startup == next.startup && cfg.keyUnavailable == next.keyUnavailable)
+            return;
         shared.store(cfg);
         if (auto w = shared.window.load())
             PostMessage(w, refresh, 0, 0);
@@ -190,6 +193,8 @@ struct App {
         double t = now();
         POINT p{};
         GetCursorPos(&p);
+        latestPointer = p;
+        pointerMoved = true;
         desktop.move(p, t);
         if (f & RI_MOUSE_LEFT_BUTTON_DOWN) {
             held = true;
@@ -233,7 +238,7 @@ struct App {
                         self->pause();
                     return 0;
                 case changed:
-                    self->apply(self->shared.snapshot());
+                    self->apply(self->shared.consume(), true);
                     return 0;
                 case playCall:
                     self->audio.call(self->cfg, true);
@@ -397,6 +402,12 @@ struct App {
             }
             if (quit)
                 break;
+            // Move once per batch of raw input, independent of the model worker.
+            if (pointerMoved) {
+                pointerMoved = false;
+                if (!cfg.paused && desktop.dot.visible && PtInRect(&desktop.area, latestPointer))
+                    desktop.moveMarker(latestPointer);
+            }
             if (showOnCreate && shared.window.load()) {
                 showOnCreate = false;
                 open();
@@ -415,7 +426,8 @@ struct App {
                 if (t >= deadline) {
                     tick(t);
                     last = t;
-                    deadline = t + (desktop.sleeping && t >= desktop.activeUntil ? .1 : interval);
+                    deadline = ui::nextFrame(deadline, t,
+                                             desktop.sleeping && t >= desktop.activeUntil ? .1 : interval);
                     if (t - report >= 2) {
                         fps = frames / (t - report);
                         frames = 0;

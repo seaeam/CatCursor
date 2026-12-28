@@ -15,8 +15,13 @@ if /i not "%VSCMD_ARG_TGT_ARCH%"=="%TARGET%" (
 if /i not "%VSCMD_ARG_TGT_ARCH%"=="%TARGET%" exit /b 1
 set OUT=..\..\dist\native
 if not exist "%OUT%" mkdir "%OUT%"
+if /i "%1"=="test" (
+  cl /nologo /O2 /std:c++17 /utf-8 /EHsc /MT /Fo"%OUT%\animation.obj" /Fe"%OUT%\animation.exe" ..\..\Tests\animation.cpp || exit /b 1
+  "%OUT%\animation.exe" || exit /b 1
+  exit /b 0
+)
 if /i not "%1"=="quick" (
-  call npm ci --no-audit --no-fund || exit /b 1
+  call npm ci --prefer-offline --no-audit --no-fund || exit /b 1
   node pack.cjs "%OUT%" || exit /b 1
 )
 rc /nologo /fo "%OUT%\app.res" app.rc || exit /b 1

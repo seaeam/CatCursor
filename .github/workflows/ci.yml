@@ -1,38 +1,18 @@
-name: Build, test and release
+name: Package and release
 
 on:
   push:
     branches: [main]
-  pull_request:
+    paths: [VERSION]
   workflow_dispatch:
-    inputs:
-      mac_runner:
-        description: macOS test host for the native DMG
-        type: choice
-        options: [macos-15-intel, macos-26, macos-15]
-        default: macos-15-intel
 
 permissions:
   contents: read
 
 jobs:
-  motion:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: 24
-      - run: node scripts/version.cjs check
-      - run: npm ci --prefix Windows/native --no-audit --no-fund
-      - run: node Windows/native/pack.cjs
-      - run: node --test Tests/motion.test.cjs Tests/windows-parity.cjs Tests/version.test.cjs
-
   macos:
-    runs-on: ${{ inputs.mac_runner || 'macos-15-intel' }}
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -40,21 +20,14 @@ jobs:
           persist-credentials: false
       - name: Build separate Apple silicon and Intel disk images
         run: zsh build.sh --release
-      - name: Verify both DMGs, test installed app and slider capture
-        run: bash scripts/test-macos.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: package-macOS
           path: dist/CatCursor-macOS-*.dmg
           if-no-files-found: error
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: always()
-        with:
-          name: macOS-visuals
-          path: dist/test-images
-          retention-days: 7
 
   windows:
+    if: github.ref == 'refs/heads/main'
     strategy:
       fail-fast: false
       matrix:
@@ -75,34 +48,14 @@ jobs:
           node-version: 24
       - name: Build standalone EXE and check PE architecture and version
         run: .\Windows\build.ps1 -Architecture $env:TARGET_ARCH
-      - name: Test the release executable, render settings and measure performance
-        working-directory: dist
-        run: |
-          $app = ".\CatCursor-Windows-$env:TARGET_ARCH.exe"
-          foreach ($mode in 'self-test','render-settings','benchmark') {
-            $p = Start-Process -FilePath $app -ArgumentList "--$mode" -Wait -PassThru
-            if (Test-Path "$mode.txt") { Get-Content "$mode.txt" }
-            if (Test-Path failure.txt) { Get-Content failure.txt }
-            if ($p.ExitCode -ne 0) { throw "$mode failed with exit code $($p.ExitCode)" }
-          }
-          Get-Content benchmark.txt | ForEach-Object { "    $_" } >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: package-Windows-${{ matrix.arch }}
           path: dist/CatCursor-Windows-${{ matrix.arch }}.exe
           if-no-files-found: error
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: always()
-        with:
-          name: Windows-diagnostics-${{ matrix.arch }}
-          path: |
-            dist/*.txt
-            dist/windows-settings
-          retention-days: 7
 
   release:
-    needs: [motion, macos, windows]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [macos, windows]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency: catcursor-release

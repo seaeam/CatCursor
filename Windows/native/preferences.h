@@ -120,12 +120,27 @@ struct Shared {
     HWND control = nullptr;
     std::atomic<HWND> window{nullptr};
     std::atomic<bool> stopping{false};
+    // Coalesce high-frequency slider updates without an older desktop
+    // acknowledgement overwriting a newer value from the panel.
+    bool pending = false;
+    void publish(const Config &v) {
+        std::lock_guard<std::mutex> hold(lock);
+        config = v;
+        if (!pending)
+            pending = PostMessage(control, changed, 0, 0) != FALSE;
+    }
+    Config consume() {
+        std::lock_guard<std::mutex> hold(lock);
+        pending = false;
+        return config;
+    }
     Config snapshot() {
         std::lock_guard<std::mutex> hold(lock);
         return config;
     }
     void store(const Config &v) {
         std::lock_guard<std::mutex> hold(lock);
-        config = v;
+        if (!pending)
+            config = v;
     }
 };
