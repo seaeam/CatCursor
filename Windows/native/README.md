@@ -1,50 +1,41 @@
-# CatCursor Windows 版开发说明
+# CatCursor Windows 开发说明
 
-Windows 版用 C++17 和 Win32 编写。运行时只需要 `CatCursor.exe` 这一个文件，无需安装 Node.js、WebView2 或 .NET。安装和恢复系统指针的方法见[项目说明](../../README.md)。
+发布版使用 C++17、Win32、GDI+ 和 Windows 系统的 Chakra JSRT。单独运行 CatCursor.exe 即可，无需安装 Node.js、WebView2 或 .NET。安装和恢复系统指针的方法见[项目说明](../../README.md)。
 
-Node.js 只在构建时用到。`bake.cjs` 用 macOS 版的动画模型，提前算好各个朝向的动画帧和步态数据。程序运行时再按需调用 Windows 图像处理组件（WIC）解码。
+## 构建
 
-## 编译和打包
-
-安装 Visual Studio 2022 时，选中「使用 C++ 的桌面开发」和 Windows SDK。装好 Node.js 和 npm 后，在仓库根目录打开 PowerShell。
+安装 Node.js 24、Visual Studio 2022 的「使用 C++ 的桌面开发」组件和 Windows SDK。在仓库根目录打开 PowerShell。
 
 ```powershell
 .\Windows\build.ps1
 ```
 
-脚本会自动运行 `npm ci`，生成动画资源，编译程序并打包。
+脚本执行 `npm ci`，运行 `pack.cjs` 打包共享模型和音效，然后编译 `dist/native/CatCursor.exe`，生成 `dist/CatCursor-Windows-x64.zip`。只修改 C++ 时可用 `.\Windows\native\build.cmd quick` 复用生成的脚本、目录和音效。快速编译不会更新 ZIP。
 
-| 文件 | 用途 |
+使用 LLVM-MinGW 的开发者也可以在 macOS 或 Linux 下运行 `bash Windows/native/cross.sh`。GitHub Release 使用 Windows 原生 MSVC 构建。
+
+## 运行与排查
+
+- `pack.cjs` 从 macOS 读取同一套模型、控制器、动作和动物名称。运行时只执行内嵌脚本，导入文件只按 JSON 预设解析。
+- `desktop.h` 单独计算宠物和毛线球。在下一帧准备好之前，输入线程仍可更新点击标记。
+- `preview.h` 合并预览请求，优先绘制最新视线，缓存缩略图。设置窗口隐藏或最小化后停止刷新。
+- 旧版 WPF 工程和预烘焙图集脚本不参与发布构建。
+
+## 原生自测
+
+在项目根目录运行以下命令。诊断程序使用测试窗口，无需替换系统指针或写入用户偏好。
+
+```powershell
+foreach ($mode in 'self-test','render-settings','benchmark') {
+  $p = Start-Process .\dist\native\CatCursor.exe -ArgumentList "--$mode" -Wait -PassThru
+  if ($p.ExitCode -ne 0) { throw "$mode failed" }
+}
+```
+
+| 产物 | 检查内容 |
 | --- | --- |
-| `dist/native/frames.bin` | 编译时嵌入应用的动画帧 |
-| `dist/native/clips.h` | 动作时长、步态参数和切换帧索引 |
-| `dist/native/CatCursor.exe` | 可直接运行的应用 |
-| `dist/CatCursor-Windows-x64.zip` | 发布包，含程序、说明文档、插图和许可证 |
+| `self-test.txt` | 12 种宠物、预设往返、实际 Win32 控件、拖动滑块时窗口位置、100% 和 200% 缩放下的桌面图层 |
+| `windows-settings/` | 14 张中文和英文设置预览图 |
+| `benchmark.txt` | 桌面与设置并发时的交付间隔、输入线程耗时、模型计算与绘制耗时的中位数和 P95 |
 
-第一次编译完成后，如果只改了 C++ 代码，可以跳过生成动画的步骤。
-
-```powershell
-.\Windows\native\build.cmd quick
-```
-
-快速编译会复用 `frames.bin` 和 `clips.h`，不会更新压缩包。改过动画模型、毛线球脚本或 `bake.cjs`，或者需要重新打包时，运行 `.\Windows\build.ps1`。
-
-## 步态测试
-
-测试用到上一步生成的 `clips.h`。在 Visual Studio 开发者 PowerShell 中切到仓库根目录，编译并运行测试，检查步频、落脚帧和走路与奔跑之间的切换。
-
-```powershell
-cl /std:c++17 /EHsc /Idist\native /Fodist\native\gait.obj /Fedist\native\gait.exe Tests\gait.cpp
-.\dist\native\gait.exe
-```
-
-## 性能测试
-
-先退出猫猫光标，在仓库根目录运行测试。
-
-```powershell
-Start-Process .\dist\native\CatCursor.exe -ArgumentList '--benchmark' -Wait
-Get-Content .\benchmark.txt
-```
-
-测试持续约 10 秒，模拟移动、拖动和翻滚，期间保留系统指针。`benchmark.txt` 会记录运行时间、帧数、平均帧率和最短调度间隔。屏幕上的实际帧率还取决于系统负载和显示器刷新率。
+性能测试使用离屏窗口，不包含显示器实际刷新延迟。请在同一台设备和相同缩放设置下比较不同构建。CI 把测试日志和截图保存在 Windows-diagnostics 中，保留 7 天。
