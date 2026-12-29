@@ -3,6 +3,7 @@
 #include "desktop.h"
 #include "audio.h"
 #include "diagnostics.h"
+#include <cwctype>
 
 constexpr wchar_t controlClass[] = L"CatCursor.Native";
 constexpr wchar_t runKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
@@ -461,18 +462,21 @@ struct App {
     }
 };
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR args, int) {
-    if (!wcsncmp(args, L"--guard ", 8))
-        return guardMain(args);
-    if (!wcscmp(args, L"--restore"))
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR commandLine, int) {
+    // Windows PowerShell's Start-Process can append a space to the last argument.
+    std::wstring args(commandLine);
+    while (!args.empty() && std::iswspace(args.back()))
+        args.pop_back();
+    if (args.compare(0, 8, L"--guard ") == 0)
+        return guardMain(args.c_str());
+    if (args == L"--restore")
         return restoreScheme() ? 0 : 1;
     DWORD parent = 0;
     int paused = 0;
-    bool updated = swscanf_s(args, L"--updated %lu %d", &parent, &paused) == 2;
+    bool updated = swscanf_s(args.c_str(), L"--updated %lu %d", &parent, &paused) == 2;
     if (updated && !updates::finish(parent))
         return 1;
-    bool test =
-        !wcscmp(args, L"--self-test") || !wcscmp(args, L"--benchmark") || !wcscmp(args, L"--render-settings");
+    bool test = args == L"--self-test" || args == L"--benchmark" || args == L"--render-settings";
     HANDLE single = nullptr;
     if (!test) {
         single = CreateMutex(nullptr, FALSE, L"Local\\CatCursor.Windows");
@@ -501,7 +505,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR args, int) {
             diagnostics(instance, args);
         else {
             App app;
-            app.init(instance, updated || !wcscmp(args, L"--login"), updated && paused);
+            app.init(instance, updated || args == L"--login", updated && paused);
             app.run();
         }
     } catch (const std::exception &e) {
