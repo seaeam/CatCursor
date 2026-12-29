@@ -2,7 +2,7 @@
 
 ## [1.1.0] - 2026-12-30
 
-### 24 只新伙伴来追鼠标了
+### 新增 24 只宠物
 
 ![布偶猫、边境牧羊犬、美西螈、寄居蟹、水獭和企鹅的动作预览](https://raw.githubusercontent.com/seaeam/CatCursor/v1.1.0/docs/media/pets.gif)
 
@@ -10,7 +10,9 @@
 
 [看 24 只新宠物的图鉴](https://raw.githubusercontent.com/seaeam/CatCursor/v1.1.0/docs/media/new-pets.png) · [下载动作演示 MP4（40 秒）](https://github.com/seaeam/CatCursor/releases/download/v1.1.0/CatCursor-pets.mp4)
 
-### 工作时趴在旁边，看电影时悄悄离开
+### 光标和全屏
+
+![圆点、爪印、系统指针和拖动时的毛线球](https://raw.githubusercontent.com/seaeam/CatCursor/v1.1.0/docs/media/pointers.gif)
 
 - **普通桌面和最大化窗口**里，鼠标停下来，宠物会坐下、打盹，一直留在桌面上。
 - **全屏播放或游戏**时，鼠标静止约 2 秒后，宠物和圆点一起退场。兔子会轻跳，螃蟹会收钳横移。移动、点击、滚动或退出全屏，圆点立即回来，宠物再跟上。多屏时只看鼠标所在的屏幕。
