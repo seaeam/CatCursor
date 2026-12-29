@@ -1,5 +1,31 @@
 # 更新日志
 
+## [1.0.3] - 2026-12-29
+
+### 截图时隐藏宠物光标
+
+- 在 macOS 和 Windows 上，首次使用时截图默认隐藏宠物、圆点或爪印，以及拖动时的毛线球。想让它们出现在截图里，可以打开「设置 → 指针 → 截图时显示宠物光标」。升级会保留已保存的选择。
+- 如果 Windows 无法应用这个设置，开关下方会显示提示。部分截图工具会忽略系统设置，遇到这种情况可以先按默认快捷键 `⌥ ⇧ C`（Mac）或 `Alt + Shift + C`（Windows）暂停宠物，截完再按一次恢复。
+
+### 按机型下载
+
+| 电脑 | 系统要求 | 直接下载 |
+| --- | --- | --- |
+| Mac · Apple 芯片（M 系列） | macOS 14 及以上 | [Apple Silicon · ARM64 DMG](https://github.com/seaeam/CatCursor/releases/download/v1.0.3/CatCursor-macOS-Apple-Silicon-arm64.dmg) |
+| Mac · Intel 芯片 | macOS 14 及以上 | [Intel · x86_64 DMG](https://github.com/seaeam/CatCursor/releases/download/v1.0.3/CatCursor-macOS-Intel-x86_64.dmg) |
+| Windows · Intel 或 AMD，64 位 | Windows 10 版本 2004 及以上或 Windows 11 | [x64 EXE](https://github.com/seaeam/CatCursor/releases/download/v1.0.3/CatCursor-Windows-x64.exe) |
+| Windows · 32 位系统 | Windows 10 版本 2004 及以上 | [x86 EXE](https://github.com/seaeam/CatCursor/releases/download/v1.0.3/CatCursor-Windows-x86.exe) |
+| Windows · ARM 处理器（如骁龙） | Windows 11 ARM64 | [ARM64 EXE](https://github.com/seaeam/CatCursor/releases/download/v1.0.3/CatCursor-Windows-arm64.exe) |
+
+在 Mac 上打开苹果菜单里的「关于本机」，查看「芯片」或「处理器」。在 Windows 上打开「设置 → 系统 → 关于」，查看「系统类型」。如果显示「64 位操作系统，基于 x64 的处理器」，请选择 **x64**。
+
+使用 1.0.2 的用户可以在「设置 → 通用」里点「检查更新」，再点「立即更新」。手动升级时请先退出应用。
+
+macOS 应用使用本地签名，未经 Apple 公证。Windows 程序未签名。可用 [SHA256SUMS](https://github.com/seaeam/CatCursor/releases/download/v1.0.3/SHA256SUMS) 核对下载文件。
+
+- **macOS** 打开 DMG，把「猫猫光标」拖入「应用程序」，推出磁盘映像后从「应用程序」打开。
+- **Windows** 将 EXE 保存到常用文件夹，直接双击运行，无需安装。启用登录启动后请保持文件位置不变。
+
 ## [1.0.2] - 2026-12-29
 
 ### 修复（Fix）
