@@ -4,7 +4,8 @@ const path = require('node:path');
 const {transformSync} = require('esbuild');
 const out = path.resolve(process.argv[2] || path.join(__dirname,'../../dist/native'));
 fs.mkdirSync(out,{recursive:true});
-const read = f => fs.readFileSync(path.join(__dirname,f),'utf8');
+// A Windows checkout uses CRLF. Keep the last Swift enum case and the JS payload identical on both hosts.
+const read = f => fs.readFileSync(path.join(__dirname,f),'utf8').replace(/\r\n/g,'\n');
 const write = (file, data) => fs.writeFileSync(path.join(out,file),data);
 require('../../macOS/animals.js');
 const preferences = read('../../macOS/Preferences.swift');
