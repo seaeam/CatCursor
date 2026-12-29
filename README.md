@@ -196,7 +196,7 @@ node Assets/RenderIcons.cjs
 ## 发布新版本
 
 1. 在 [CHANGELOG.md](CHANGELOG.md) 顶部添加新版本的日期和说明，沿用上一条记录的下载表格，将下载链接中的标签改为新版本。
-2. 运行 `node scripts/version.cjs bump 0.1.1`，把示例版本换成目标版本。脚本同步 `VERSION`、macOS 和 Windows 版本信息。
+2. 运行 `node scripts/version.cjs bump 1.0.2`，把示例版本换成目标版本。脚本同步 `VERSION`、macOS 和 Windows 版本信息。
 3. 运行上面的测试和受影响平台的构建自测。将版本、日志和代码一起合入 `main`。
 
 Pull Request 和普通推送不占用打包机器。更新 `main` 的 `VERSION` 后，GitHub Actions 直接打包并发布两份 macOS DMG、三份 Windows EXE 和 `SHA256SUMS`。发布说明取自更新日志中对应版本的内容。已发布的版本不会被覆盖。发布中断后，可在 Actions 中选择 `main` 手动运行打包工作流。

@@ -1,5 +1,34 @@
 # 更新日志
 
+## [1.0.2] - 2026-12-29
+
+### 修复（Fix）
+
+- **多显示器** 修复了鼠标跨屏时宠物突然闪现到另一块屏幕的问题。小猫晕倒后会在原地完成动作，再跑向鼠标。圆点始终跟着鼠标移动。
+- **macOS** 恢复原有的指针显示方式。点击程序坞里的应用或进入调度中心时，系统箭头可能短暂出现。
+
+### 软件更新
+
+- 在 macOS 和 Windows 的「设置 → 通用」里可以检查新版本。发现新版后，点「立即更新」即可下载、校验并重启应用，保留原有设置。
+- 默认每天自动检查一次。想让应用自动安装新版，可以开启「自动安装更新」。
+
+### 按机型下载
+
+| 电脑 | 系统要求 | 直接下载 |
+| --- | --- | --- |
+| Mac · Apple 芯片（M 系列） | macOS 14 及以上 | [Apple Silicon · ARM64 DMG](https://github.com/seaeam/CatCursor/releases/download/v1.0.2/CatCursor-macOS-Apple-Silicon-arm64.dmg) |
+| Mac · Intel 芯片 | macOS 14 及以上 | [Intel · x86_64 DMG](https://github.com/seaeam/CatCursor/releases/download/v1.0.2/CatCursor-macOS-Intel-x86_64.dmg) |
+| Windows · Intel 或 AMD，64 位 | Windows 10 版本 2004 及以上或 Windows 11 | [x64 EXE](https://github.com/seaeam/CatCursor/releases/download/v1.0.2/CatCursor-Windows-x64.exe) |
+| Windows · 32 位系统 | Windows 10 版本 2004 及以上 | [x86 EXE](https://github.com/seaeam/CatCursor/releases/download/v1.0.2/CatCursor-Windows-x86.exe) |
+| Windows · ARM 处理器（如骁龙） | Windows 11 ARM64 | [ARM64 EXE](https://github.com/seaeam/CatCursor/releases/download/v1.0.2/CatCursor-Windows-arm64.exe) |
+
+在 Mac 上打开苹果菜单里的「关于本机」，查看「芯片」或「处理器」。在 Windows 上打开「设置 → 系统 → 关于」，查看「系统类型」。如果显示「64 位操作系统，基于 x64 的处理器」，请选择 **x64**。
+
+从旧版升级到 1.0.2 时，请先退出应用，再手动替换。macOS 应用使用本地签名，未经 Apple 公证。Windows 程序未签名。可用 [SHA256SUMS](https://github.com/seaeam/CatCursor/releases/download/v1.0.2/SHA256SUMS) 核对下载文件。
+
+- **macOS** 打开 DMG，把「猫猫光标」拖入「应用程序」，推出磁盘映像后从「应用程序」打开。
+- **Windows** 将 EXE 保存到常用文件夹，直接双击运行，无需安装。启用登录启动后请保持文件位置不变。
+
 ## [0.1.1] - 2026-12-28
 
 ### 本次更新
