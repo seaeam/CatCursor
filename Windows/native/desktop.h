@@ -15,7 +15,9 @@ struct Desktop {
     };
     struct Request {
         int generation, pet;
-        float dpi, x, y, width, height;
+        HMONITOR monitor;
+        POINT origin;
+        float units, dpi, x, y, width, height;
         double t, size, wheelX, wheelY;
         bool shading, busy;
         wstring tint, command;
@@ -97,11 +99,17 @@ struct Desktop {
             out.sleeping = d[3] != 0;
             out.turning = d[4] != 0;
             auto draw = [&](draw::Layer &layer, const double *path) {
-                int side = int(ceil(300 * task.dpi));
+                // The pet may still be on the previous screen. Its drawing
+                // scale follows its own anchor, independently of the pointer.
+                LONG x = LONG(round(path[1] * task.units)), y = LONG(round(path[2] * task.units));
+                auto display = task.monitor
+                    ? MonitorFromPoint({task.origin.x + x, task.origin.y + y}, MONITOR_DEFAULTTONEAREST)
+                    : nullptr;
+                float scale = display == task.monitor ? task.dpi : displayScale(display);
+                int side = int(ceil(300 * scale));
                 layer.resize(side, side);
-                painter.paint(layer, path, 0, 0, task.dpi);
-                return POINT{LONG(round((path[1] - 150) * task.dpi)),
-                             LONG(round((path[2] - 190) * task.dpi))};
+                painter.paint(layer, path, 0, 0, scale);
+                return POINT{x - LONG(round(150 * scale)), y - LONG(round(190 * scale))};
             };
             out.pet = draw(body, d);
             auto yarn = vm.frame(2);
@@ -118,7 +126,8 @@ struct Desktop {
     }
     HMONITOR monitor = nullptr;
     RECT area{};
-    float dpi = 1;
+    // One stable motion unit per desktop, even when monitor scales differ.
+    float units = 1, dpi = 1;
     bool sleeping = false, turning = false;
     int style = -1, color = -1;
     double activeUntil = 0;
@@ -128,24 +137,30 @@ struct Desktop {
         wheelX = wheelY = 0;
         sleeping = turning = false;
     }
+    static float displayScale(HMONITOR m) {
+        UINT x = 96, y = 96;
+        GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &x, &y);
+        return std::clamp(x / 96.f, 1.f, 5.f);
+    }
     void screen(POINT pt) {
         HMONITOR m = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
         if (m == monitor)
             return;
+        if (!monitor) {
+            int left = GetSystemMetrics(SM_XVIRTUALSCREEN), top = GetSystemMetrics(SM_YVIRTUALSCREEN);
+            area = {left, top, left + GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                   top + GetSystemMetrics(SM_CYVIRTUALSCREEN)};
+            units = std::clamp(GetDpiForSystem() / 96.f, 1.f, 5.f);
+            reset();
+        }
         monitor = m;
-        MONITORINFO info{sizeof(info)};
-        check(GetMonitorInfo(m, &info));
-        area = info.rcMonitor;
-        UINT x = 96, y = 96;
-        GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &x, &y);
-        dpi = std::clamp(x / 96.f, 1.f, 5.f);
-        reset();
+        dpi = displayScale(m);
         style = -1;
     }
     void move(POINT pt, double time) {
         activeUntil = time + .5;
         if (monitor && PtInRect(&area, pt)) {
-            Sample p{(pt.x - area.left) / dpi, (pt.y - area.top) / dpi, time};
+            Sample p{(pt.x - area.left) / units, (pt.y - area.top) / units, time};
             if (!samples.empty() && samples.back().x == p.x && samples.back().y == p.y)
                 return;
             if (samples.size() >= 64)
@@ -225,11 +240,14 @@ struct Desktop {
         std::lock_guard<std::mutex> guard(mutex);
         job = Request{generation,
                       c.pet,
+                      monitor,
+                      {area.left, area.top},
+                      units,
                       dpi,
-                      (pt.x - area.left) / dpi,
-                      (pt.y - area.top) / dpi,
-                      (area.right - area.left) / dpi,
-                      (area.bottom - area.top) / dpi,
+                      (pt.x - area.left) / units,
+                      (pt.y - area.top) / units,
+                      (area.right - area.left) / units,
+                      (area.bottom - area.top) / units,
                       time,
                       c.size * .01,
                       wheelX,

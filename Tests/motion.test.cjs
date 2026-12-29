@@ -49,6 +49,24 @@ test('walking, running, rest and a small movement to wake',()=>{
     const rest=sequence(285,i=>({x:400+(i>=180?9:0)}));
     assert.deepEqual([...new Set(rest)].slice(0,5),['idle','sit','lieDown','sleep','wake']);
 });
+test('crossing displays during spinFall leaves the pet in place until it can run again',()=>{
+    world.reset();
+    let first, chasing = false;
+    for(let i=0;i<150;i++){
+        const moved = i>=24;
+        const x = moved ? 3900 : 400+100*Math.sin(i*Math.PI/3);
+        const pose = world.updatePet(i*1000/30,1/30,x,moved?1100:400,5500,1500,
+            'black',.95,'',0,0,moved?1:2);
+        if(i===23) first = [pose[1],pose[2]];
+        if(moved && i<100){
+            assert.equal(inspect().state,'spinFall');
+            assert.ok(Math.hypot(pose[1]-first[0],pose[2]-first[1])<50);
+        }
+        if(i>=100 && pose[1]>800 && pose[1]<3400 && inspect().state==='run') chasing=true;
+        if(i===149) assert.ok(Math.hypot(pose[1]-x,pose[2]-1100)<100);
+    }
+    assert.ok(chasing);
+});
 test('clicks and volume trigger the corresponding animation, wheel finishes rolling',()=>{
     for(const [action,expected] of Object.entries({
         left:'pawLeft', right:'pawRight', both:'pawBoth', up:'meow', down:'meow', scroll:'roll'

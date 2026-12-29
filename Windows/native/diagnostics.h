@@ -476,6 +476,21 @@ inline void selfTest(ui::Window &v, HINSTANCE instance) {
     require(v.playing == 0, "action selection");
     // Off-screen layered-window smoke test, with the real model worker.
     // Never call SetSystemCursor or register for input in diagnostics.
+    {
+        Desktop multi;
+        multi.screen({0, 0});
+        auto generation = multi.generation;
+        auto bounds = multi.area;
+        multi.move({0, 0}, 0);
+        // Force a display link change on single-monitor CI machines too.
+        multi.monitor = reinterpret_cast<HMONITOR>(1);
+        multi.dpi = 2;
+        multi.screen({bounds.left, bounds.top});
+        multi.move({bounds.left, bounds.top}, .016);
+        require(multi.generation == generation && EqualRect(&bounds, &multi.area)
+                    && multi.samples.back().x == 0 && multi.samples.back().y == 0,
+                "monitor crossing reset the motion controller");
+    }
     Desktop desktop;
     for (auto layer : {&desktop.body, &desktop.ball}) {
         layer->hwnd =

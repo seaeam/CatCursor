@@ -179,7 +179,7 @@ final class App: NSObject, NSApplicationDelegate {
   // windows, input and completion state and never waits on a display tick.
   private let motion = Motion()
   private let poseQueue = DispatchQueue(label: "CatCursor.motion", qos: .userInteractive)
-  private var generation = 0
+  private(set) var generation = 0
   private var missedTick = false
   private(set) var pendingPoses = 0
 
@@ -205,10 +205,15 @@ final class App: NSObject, NSApplicationDelegate {
   var dragging = false, blocked = false
   private var interactingWithSettings = false
   var pressOrigin: NSPoint?
-  var screen: NSRect?
+  // The controller has one top-left origin for the entire desktop, even
+  // when another screen has a negative origin or a different refresh rate.
+  private(set) var desktopFrame: NSRect?
+  static func bounds(of screens: [NSRect]) -> NSRect {
+    screens.reduce(.null) { $0.union($1) }
+  }
   var monitors = [Any]()
   var clock: CADisplayLink?
-  private var clockScreen: NSScreen?
+  private(set) var clockScreen: NSScreen?
   var sleepTimer: Timer?, sessionTimer: Timer?
   var settings: NSWindow?
   lazy var preferences = SettingsModel(self)
@@ -218,6 +223,7 @@ final class App: NSObject, NSApplicationDelegate {
   var frames = 0
   var lastPosition: NSPoint?
   var selfTestPoint: NSPoint?
+  var selfTestLeft = false
   var busyCursor = BusyCursor()
   var carryingYarn = false
   var dragYarn: Bool { defaults.bool(forKey: "dragYarn") }
@@ -338,7 +344,9 @@ final class App: NSObject, NSApplicationDelegate {
   }
 
   func applicationDidChangeScreenParameters(_ notification: Notification) {
-    screen = nil
+    if desktopFrame != Self.bounds(of: NSScreen.screens.map(\.frame)) {
+      desktopFrame = nil
+    }
     clockScreen = nil
     if !paused {
       wake()
@@ -490,7 +498,7 @@ final class App: NSObject, NSApplicationDelegate {
     turning = false
     busyCursor = BusyCursor()
     carryingYarn = false
-    screen = nil
+    desktopFrame = nil
     dragging = false
     pressOrigin = nil
     panel.orderOut(nil)
@@ -517,7 +525,7 @@ final class App: NSObject, NSApplicationDelegate {
     mouseActivity()
     // Match each queued event's position with its timestamp. The current OS
     // hotspot may already be several samples ahead by the time we get here.
-    if e.type != .scrollWheel, let screen {
+    if e.type != .scrollWheel, let screen = desktopFrame {
       let sample =
         e.cgEvent?.unflippedLocation
         ?? e.window?.convertPoint(toScreen: e.locationInWindow) ?? e.locationInWindow
@@ -615,23 +623,24 @@ final class App: NSObject, NSApplicationDelegate {
       NSScreen.screens.first(where: { $0.frame.contains(p) }) ?? clockScreen ?? NSScreen.main
     guard let display else { return }
     followDisplay(display)
-    let frame = display.frame
+    let frame = desktopFrame ?? Self.bounds(of: NSScreen.screens.map(\.frame))
+    guard !frame.isNull else { return }
     let t = now
-    let dt = screen == frame ? min(0.15, max(0.0001, t - lastFrame)) : 1.0 / 60
+    let dt = desktopFrame == nil ? 1.0 / 60 : min(0.15, max(0.0001, t - lastFrame))
     lastFrame = t
     if p != lastPosition { mouseActivity() }
     lastPosition = p
-    if screen != frame {
-      screen = frame
-      pixelRatio = display.backingScaleFactor
+    pixelRatio = display.backingScaleFactor
+    if desktopFrame == nil {
+      desktopFrame = frame
       resetMotion()
       sounds.stop()
       turning = false
     }
     let wasDragging = dragging
-    if testLeft
-      ?? (selfTestPoint == nil && !interactingWithSettings && NSEvent.pressedMouseButtons & 1 != 0)
-    {
+    let left = selfTestPoint == nil
+      ? !interactingWithSettings && NSEvent.pressedMouseButtons & 1 != 0 : selfTestLeft
+    if testLeft ?? left {
       if let start = pressOrigin {
         if hypot(p.x - start.x, p.y - start.y) >= 3 { dragging = true }
       } else {

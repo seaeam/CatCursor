@@ -591,13 +591,16 @@ extension App {
   }
 
   private func testTracking() {
-    let origin = NSPoint(x: 360, y: 280)
-    let destination = NSPoint(x: 395, y: 321)
+    // Moving to a different display recreates the display link and resets
+    // the frame counter, even when the pose worker hasn't presented a frame.
+    guard let screen = clockScreen?.frame else { exit(1) }
+    let origin = NSPoint(x: floor(screen.midX), y: floor(screen.midY))
+    let destination = NSPoint(x: origin.x + 35, y: origin.y + 41)
     selfTestPoint = origin
     let presented = frames
     drawFrame()
     guard dot.frame.midX == origin.x, pendingPoses == 1, frames == presented else {
-      print("Hotspot update waited for pose rendering")
+      print("Hotspot update waited for pose rendering", dot.frame, pendingPoses, frames, presented)
       exit(1)
     }
     sleep()
@@ -613,6 +616,22 @@ extension App {
     }
     clock?.isPaused = true
     waitForPose()
+    let screens = NSScreen.screens
+    let epoch = generation
+    let desktop = App.bounds(of: screens.map(\.frame))
+    for display in screens {
+      let point = NSPoint(x: floor(display.frame.midX), y: floor(display.frame.midY))
+      selfTestPoint = point
+      drawFrame()
+      clock?.isPaused = true
+      waitForPose()
+      guard desktopFrame == desktop, generation == epoch,
+        dot.frame.midX == point.x, dot.frame.midY == point.y else {
+        print("Display crossing reset the pet or displaced the hotspot", display.frame)
+        exit(1)
+      }
+    }
+    print("Shared motion across \(screens.count) display(s) OK")
     selfTestPoint = nil
     print("Display-only pointer wake OK")
     var count = 0, flashes = 0
@@ -699,17 +718,29 @@ extension App {
       exit(1)
     }
     // Keep real mouse movement and button presses out of the idle timer test.
-    let frame = NSScreen.main!.frame
+    guard let frame = clockScreen?.frame else { exit(1) }
     let center = NSPoint(x: floor(frame.midX), y: floor(frame.midY))
     selfTestPoint = center
     resetMotion()
     drawFrame()
     if pointer != .system {
-      guard dot.isVisible, dot.frame.midX == center.x, dot.frame.midY == center.y else { exit(1) }
-      drawFrame(testPoint: center, testLeft: true)
-      drawFrame(testPoint: NSPoint(x: center.x + 20, y: center.y), testLeft: true)
+      guard dot.isVisible, dot.frame.midX == center.x, dot.frame.midY == center.y else {
+        print("Unexpected hotspot", dot.isVisible, dot.frame, center)
+        exit(1)
+      }
+      // Keep the injected button down for any display ticks delivered
+      // while the run loop waits for the asynchronous pose.
+      selfTestLeft = true
+      drawFrame()
+      selfTestPoint = NSPoint(x: center.x + 20, y: center.y)
+      drawFrame()
       waitForPose()
-      guard dragging && dot.isVisible == !dragYarn && ball.isVisible == dragYarn else { exit(1) }
+      guard dragging && dot.isVisible == !dragYarn && ball.isVisible == dragYarn else {
+        print("Unexpected drag state", dragging, dot.isVisible, ball.isVisible, dragYarn)
+        exit(1)
+      }
+      selfTestLeft = false
+      selfTestPoint = center
       drawFrame()
       guard !dragging && dot.isVisible else { exit(1) }
       print("Cursor hotspot and drag OK")
