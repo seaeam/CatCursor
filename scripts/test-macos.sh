@@ -19,6 +19,11 @@ for item in Apple-Silicon-arm64 Intel-x86_64; do
     mounted=true
     app="$mount/猫猫光标.app"
     codesign --verify --strict "$app"
+    test -f "$app/Contents/Resources/MenuBarIcon.png"
+    test -s "$mount/.DS_Store"
+    test -s "$mount/.VolumeIcon.icns"
+    test -s "$mount/.background/background.tiff"
+    test "$(tiffutil -info "$mount/.background/background.tiff" | grep -c '^Directory at ')" -eq 2
     test "$(readlink "$mount/Applications")" = /Applications
     test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$(cat VERSION)"
     test "$(lipo -archs "$app/Contents/MacOS/CatCursor")" = "$arch"

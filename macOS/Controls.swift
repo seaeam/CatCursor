@@ -280,8 +280,13 @@ struct Marker: View {
 }
 
 struct BrandMark: View {
+  private static let mark: NSImage =
+    Bundle.main.url(forResource: "MenuBarIcon", withExtension: "png").flatMap(
+      NSImage.init(contentsOf:))
+    ?? NSImage(named: "AppIcon") ?? NSApp.applicationIconImage ?? NSImage()
+
   var body: some View {
-    Image(nsImage: NSImage(named: "AppIcon") ?? NSApp.applicationIconImage)
+    Image(nsImage: Self.mark)
       .resizable().interpolation(.high).scaledToFit()
       .frame(width: 47, height: 47)
       .frame(width: 34, height: 32)

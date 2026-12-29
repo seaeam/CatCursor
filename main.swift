@@ -272,7 +272,10 @@ final class App: NSObject, NSApplicationDelegate {
     // pressure on the paws and yarn. Discard these synthetic samples entirely.
     let initialCoat = pet.key, initialScale = defaults.double(forKey: "scale")
     poseQueue.async { [motion] in motion.prepare(coat: initialCoat, scale: initialScale) }
-    let menuIcon = NSImage(named: "AppIcon")?.copy() as? NSImage
+    let menuIcon =
+      (Bundle.main.url(forResource: "MenuBarIcon", withExtension: "png").flatMap(
+        NSImage.init(contentsOf:))
+      ?? NSImage(named: "AppIcon"))?.copy() as? NSImage
     menuIcon?.size = NSSize(width: 21, height: 21)
     menuIcon?.accessibilityDescription = "猫猫光标"
     status.button?.image = menuIcon

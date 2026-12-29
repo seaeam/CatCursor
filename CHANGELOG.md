@@ -1,5 +1,31 @@
 # 更新日志
 
+## [1.0.4] - 2026-12-29
+
+### macOS 安装界面与双端图标优化
+
+- **macOS DMG 安装界面重设计**：采用紧凑无工具栏的 660×420 高清 Retina 窗口，延续设置界面的暖灰与经典金垫配色；右侧「应用程序」落点采用金色虚线猫耳卡片，中间由黑猫双爪拉动金色毛线球串联应用与文件夹，并换上定制的睡猫磁盘卷标与简洁卷名「猫猫光标」。
+- **双端应用图标升级**：macOS 与 Windows 应用图标同步升级为暖白圆角底板搭配经典金垫与睡猫，消除 macOS 26 系统默认灰方框；同时保留 macOS 菜单栏、Windows 系统托盘和设置页左上角的透明睡猫剪影。
+
+### 按机型下载
+
+| 电脑 | 系统要求 | 直接下载 |
+| --- | --- | --- |
+| Mac · Apple 芯片（M 系列） | macOS 14 及以上 | [Apple Silicon · ARM64 DMG](https://github.com/seaeam/CatCursor/releases/download/v1.0.4/CatCursor-macOS-Apple-Silicon-arm64.dmg) |
+| Mac · Intel 芯片 | macOS 14 及以上 | [Intel · x86_64 DMG](https://github.com/seaeam/CatCursor/releases/download/v1.0.4/CatCursor-macOS-Intel-x86_64.dmg) |
+| Windows · Intel 或 AMD，64 位 | Windows 10 版本 2004 及以上或 Windows 11 | [x64 EXE](https://github.com/seaeam/CatCursor/releases/download/v1.0.4/CatCursor-Windows-x64.exe) |
+| Windows · 32 位系统 | Windows 10 版本 2004 及以上 | [x86 EXE](https://github.com/seaeam/CatCursor/releases/download/v1.0.4/CatCursor-Windows-x86.exe) |
+| Windows · ARM 处理器（如骁龙） | Windows 11 ARM64 | [ARM64 EXE](https://github.com/seaeam/CatCursor/releases/download/v1.0.4/CatCursor-Windows-arm64.exe) |
+
+在 Mac 上打开苹果菜单里的「关于本机」，查看「芯片」或「处理器」。在 Windows 上打开「设置 → 系统 → 关于」，查看「系统类型」。如果显示「64 位操作系统，基于 x64 的处理器」，请选择 **x64**。
+
+使用 1.0.2 或 1.0.3 的用户可以在「设置 → 通用」里点「检查更新」，再点「立即更新」。手动升级时请先退出应用。
+
+macOS 应用使用本地签名，未经 Apple 公证。Windows 程序未签名。可用 [SHA256SUMS](https://github.com/seaeam/CatCursor/releases/download/v1.0.4/SHA256SUMS) 核对下载文件。
+
+- **macOS** 打开 DMG，把「猫猫光标」拖入「应用程序」，推出磁盘映像后从「应用程序」打开。
+- **Windows** 将 EXE 保存到常用文件夹，直接双击运行，无需安装。启用登录启动后请保持文件位置不变。
+
 ## [1.0.3] - 2026-12-29
 
 ### 截图时隐藏宠物光标

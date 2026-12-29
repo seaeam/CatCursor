@@ -2,19 +2,42 @@
 set -eu
 cd "${0:A:h}"
 stage=$(mktemp -d)
-trap 'rm -rf "$stage"' EXIT
+mounted=""
+cleanup() {
+    if [[ -n "$mounted" ]]; then
+        hdiutil detach -quiet -force "$mounted" >/dev/null 2>&1 || true
+    fi
+    rm -rf "$stage"
+}
+trap cleanup EXIT
+
+make_icns() {
+    local src="$1"
+    local out="$2"
+    local iconset="$stage/iconset-$(basename "$out" .icns).iconset"
+    mkdir -p "$iconset"
+    for size in 16 32 128 256 512; do
+        sips -z $size $size "$src" --out "$iconset/icon_${size}x${size}.png" >/dev/null
+        sips -z $((size*2)) $((size*2)) "$src" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+    done
+    iconutil -c icns "$iconset" -o "$out"
+}
+
 app="$stage/猫猫光标.app"
-icons="$stage/AppIcon.iconset"
-mkdir -p "$app/Contents/"{MacOS,Resources} "$icons" dist
+mkdir -p "$app/Contents/"{MacOS,Resources} dist
 xcrun swift Assets/MakeIcon.swift "$stage/icon.png"
-for size in 16 32 128 256 512; do
-    sips -z $size $size "$stage/icon.png" --out "$icons/icon_${size}x${size}.png" >/dev/null
-    sips -z $((size*2)) $((size*2)) "$stage/icon.png" --out "$icons/icon_${size}x${size}@2x.png" >/dev/null
-done
-iconutil -c icns "$icons" -o "$app/Contents/Resources/AppIcon.icns"
+make_icns "$stage/icon.png" "$app/Contents/Resources/AppIcon.icns"
+cp Assets/AppIcon.png "$app/Contents/Resources/MenuBarIcon.png"
 cp Resources/{yarn,updates}.js macOS/{animals,Geometry,Appearance}.js LICENSE "$app/Contents/Resources/"
 cp -R macOS/Sounds "$app/Contents/Resources/"
 cp Info.plist "$app/Contents/"
+
+# Prepare shared Retina DMG background TIFF and custom volume icon.
+dmg_bg="$stage/background.tiff"
+tiffutil -cathidpicheck Assets/DMGBackground.png Assets/DMGBackground@2x.png -out "$dmg_bg" >/dev/null
+vol_icns="$stage/VolumeIcon.icns"
+make_icns Assets/VolumeIcon.png "$vol_icns"
+
 host=$(uname -m)
 case ${1:-} in
     --release) targets=(arm64 x86_64) ;;
@@ -29,8 +52,10 @@ for arch in "$targets[@]"; do
         *) exit 2 ;;
     esac
     volume="$stage/$arch"
-    mkdir -p "$volume"
+    mkdir -p "$volume/.background"
     ln -s /Applications "$volume/Applications"
+    cp "$dmg_bg" "$volume/.background/background.tiff"
+    cp "$vol_icns" "$volume/.VolumeIcon.icns"
     package="$volume/猫猫光标.app"
     ditto --norsrc --noextattr "$app" "$package"
     binary="$package/Contents/MacOS/CatCursor"
@@ -40,8 +65,23 @@ for arch in "$targets[@]"; do
     xattr -cr "$package"
     codesign --force --sign - --options runtime --entitlements macOS/CatCursor.entitlements "$package"
     codesign --verify --strict "$package"
+
     name="CatCursor-macOS-$label.dmg"
-    hdiutil create -quiet -fs HFS+ -format UDZO -volname "CatCursor $label" -srcfolder "$volume" "$stage/$name"
+    volname="猫猫光标"
+    rw="$stage/$arch-rw.dmg"
+    mount="$stage/mount-$arch"
+    mkdir -p "$mount"
+    size_kb=$(du -sk "$volume" | awk '{print $1 + 16384}')
+    hdiutil create -quiet -fs HFS+ -format UDRW -size "${size_kb}k" -volname "$volname" -srcfolder "$volume" "$rw"
+    hdiutil attach -quiet -readwrite -noverify -noautoopen -nobrowse -mountpoint "$mount" "$rw"
+    mounted="$mount"
+    xcrun swift Assets/StyleDMG.swift "$mount" "$volname"
+    rm -rf "$mount/.fseventsd"
+    sync
+    hdiutil detach -quiet "$mount"
+    mounted=""
+    hdiutil convert -quiet "$rw" -format UDZO -imagekey zlib-level=9 -o "$stage/$name"
+    rm -f "$rw"
     mv "$stage/$name" "dist/$name"
     echo "Created dist/$name"
 done

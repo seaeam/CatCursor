@@ -320,7 +320,7 @@ struct App {
         tray.uID = 1;
         tray.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         tray.uCallbackMessage = trayEvent;
-        tray.hIcon = LoadIcon(inst, MAKEINTRESOURCE(101));
+        tray.hIcon = LoadIcon(inst, MAKEINTRESOURCE(106));
         trayIcon();
         shared.store(cfg);
         panel = std::thread([this, login, inst]() {

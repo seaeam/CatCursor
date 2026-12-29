@@ -188,9 +188,9 @@ CAT_TEST_IMAGES=dist/test-images "dist/猫猫光标.app/Contents/MacOS/CatCursor
 </details>
 
 <details>
-<summary>重新生成应用图标和 README 插图</summary>
+<summary>重新生成应用图标、DMG 背景和 README 插图</summary>
 
-仓库已包含透明背景的黑猫图标和页首插图。修改睡姿或构图后，用以下命令重新生成图片，再构建应用。
+仓库已包含应用图标、托盘/菜单栏图标、macOS DMG 背景与自定义卷标以及页首插图。修改睡姿或构图后，用以下命令重新生成图片，再构建应用。
 
 ```sh
 npm ci --prefix Windows/native
