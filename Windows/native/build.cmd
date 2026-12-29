@@ -25,4 +25,4 @@ if /i not "%1"=="quick" (
   node pack.cjs "%OUT%" || exit /b 1
 )
 rc /nologo /fo "%OUT%\app.res" app.rc || exit /b 1
-cl /nologo /O2 /std:c++17 /utf-8 /W4 /EHsc /MT /D_WIN32_WINNT=0x0A00 /DUNICODE /D_UNICODE /I"%OUT%" /Fo"%OUT%\main.obj" /Fe"%OUT%\..\CatCursor-Windows-%TARGET%.exe" main.cpp "%OUT%\app.res" user32.lib gdi32.lib shell32.lib ole32.lib chakrart.lib gdiplus.lib shlwapi.lib shcore.lib winmm.lib comdlg32.lib advapi32.lib uuid.lib /link /SUBSYSTEM:WINDOWS /MANIFEST:NO /OPT:REF /OPT:ICF
+cl /nologo /O2 /std:c++17 /utf-8 /W4 /EHsc /MT /D_WIN32_WINNT=0x0A00 /DUNICODE /D_UNICODE /I"%OUT%" /Fo"%OUT%\main.obj" /Fe"%OUT%\..\CatCursor-Windows-%TARGET%.exe" main.cpp "%OUT%\app.res" user32.lib gdi32.lib shell32.lib ole32.lib chakrart.lib gdiplus.lib shlwapi.lib shcore.lib winmm.lib comdlg32.lib advapi32.lib winhttp.lib bcrypt.lib version.lib uuid.lib /link /SUBSYSTEM:WINDOWS /MANIFEST:NO /OPT:REF /OPT:ICF

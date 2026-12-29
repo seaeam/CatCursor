@@ -12,7 +12,7 @@ for size in 16 32 128 256 512; do
     sips -z $((size*2)) $((size*2)) "$stage/icon.png" --out "$icons/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns "$icons" -o "$app/Contents/Resources/AppIcon.icns"
-cp Resources/yarn.js macOS/{animals,Geometry,Appearance}.js LICENSE "$app/Contents/Resources/"
+cp Resources/{yarn,updates}.js macOS/{animals,Geometry,Appearance}.js LICENSE "$app/Contents/Resources/"
 cp -R macOS/Sounds "$app/Contents/Resources/"
 cp Info.plist "$app/Contents/"
 host=$(uname -m)

@@ -44,6 +44,8 @@ struct Config {
          scroll = true, reactVolume = true, sounds = true, lowPower = false, icon = true;
     bool zh = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_CHINESE;
     bool startup = false, paused = false, keyUnavailable = false;
+    bool checkUpdates = true, installUpdates = false;
+    long long nextUpdateCheck = 0;
     std::array<wstring, std::size(animals)> colors{};
     const wchar_t *key() const { return animals[pet].key; }
     const wstring &tint() const { return colors[pet]; }
@@ -72,6 +74,9 @@ struct Config {
                 v.find_first_not_of("0123456789ABCDEFabcdef", 1) == std::string::npos)
                 color = wstring(v.begin(), v.end());
         }
+        // Older preference files end with the last coat colour.
+        in >> checkUpdates >> installUpdates >> nextUpdateCheck;
+        installUpdates = installUpdates && checkUpdates;
     }
     void write(std::ostream &out) const {
         // Keep the coat, scale and yarn settings of the original Windows build.
@@ -83,6 +88,7 @@ struct Config {
             << ' ' << opacity << ' ' << volume << ' ' << pointer << ' ' << hotkey << '\n';
         for (const auto &c : colors)
             out << (c.empty() ? "-" : ascii(c)) << '\n';
+        out << checkUpdates << ' ' << installUpdates << ' ' << nextUpdateCheck << '\n';
     }
     bool importPet(Motion &engine, const wstring &json) {
         if (json.empty() || json.size() > 4096)
@@ -114,12 +120,14 @@ struct Config {
 
 constexpr UINT trayEvent = WM_APP + 1, changed = WM_APP + 2, reopen = WM_APP + 3, refresh = WM_APP + 4,
                playCall = WM_APP + 5, stopPanel = WM_APP + 6, failedPanel = WM_APP + 7;
+constexpr UINT showUpdates = WM_APP + 9, updateDone = WM_APP + 10;
 struct Shared {
     std::mutex lock;
     Config config;
     HWND control = nullptr;
     std::atomic<HWND> window{nullptr};
     std::atomic<bool> stopping{false};
+    std::atomic<bool> updateAvailable{false};
     // Coalesce high-frequency slider updates without an older desktop
     // acknowledgement overwriting a newer value from the panel.
     bool pending = false;

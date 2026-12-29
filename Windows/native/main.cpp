@@ -126,6 +126,8 @@ struct App {
             AppendMenu(h, MF_STRING | (on ? MF_CHECKED : 0), id, title);
         };
         item(m, 1, tr(L"设置…", L"Settings…"));
+        bool offer = shared.updateAvailable;
+        item(m, 2, offer ? tr(L"立即更新", L"Update now") : tr(L"检查更新…", L"Check for updates…"));
         for (int i = 0; i < int(std::size(animals)); i++)
             item(pets, 100 + i, cfg.name(i), i == cfg.pet);
         AppendMenu(m, MF_POPUP, UINT_PTR(pets), tr(L"宠物", L"Pets"));
@@ -156,6 +158,10 @@ struct App {
         auto next = cfg;
         if (id == 1)
             open();
+        else if (id == 2) {
+            if (auto window = shared.window.load())
+                PostMessage(window, showUpdates, offer, 0);
+        }
         else if (id == 3)
             pause();
         else if (id == 4)
@@ -272,7 +278,7 @@ struct App {
             }
         return DefWindowProc(w, msg, wp, lp);
     }
-    void init(HINSTANCE inst, bool login) {
+    void init(HINSTANCE inst, bool login, bool paused) {
         WNDCLASS cls{};
         cls.lpfnWndProc = proc;
         cls.hInstance = inst;
@@ -298,6 +304,7 @@ struct App {
         prefs /= L"preferences.txt";
         std::ifstream input(prefs);
         cfg.read(input);
+        cfg.paused = paused;
         cfg.startup = startup();
         timer =
             CreateWaitableTimerEx(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
@@ -462,6 +469,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR args, int) {
         return guardMain(args);
     if (!wcscmp(args, L"--restore"))
         return restoreScheme() ? 0 : 1;
+    DWORD parent = 0;
+    int paused = 0;
+    bool updated = swscanf_s(args, L"--updated %lu %d", &parent, &paused) == 2;
+    if (updated && !updates::finish(parent))
+        return 1;
     bool test =
         !wcscmp(args, L"--self-test") || !wcscmp(args, L"--benchmark") || !wcscmp(args, L"--render-settings");
     HANDLE single = nullptr;
@@ -492,7 +504,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR args, int) {
             diagnostics(instance, args);
         else {
             App app;
-            app.init(instance, !wcscmp(args, L"--login"));
+            app.init(instance, updated || !wcscmp(args, L"--login"), updated && paused);
             app.run();
         }
     } catch (const std::exception &e) {

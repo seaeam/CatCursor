@@ -84,6 +84,11 @@ struct Preferences: View {
           .overlay(
             Circle().strokeBorder(model.drawer == .settings ? Palette.gold : .clear, lineWidth: 2.5)
           )
+          .overlay(alignment: .topTrailing) {
+            if model.app.updates.state.canInstall {
+              Circle().fill(Palette.gold).frame(width: 10, height: 10).padding(4)
+            }
+          }
       }.accessibilityLabel(l("设置", "Settings")).padding(.leading, 5)
       Button {
         model.open(.pets)

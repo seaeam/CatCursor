@@ -165,6 +165,18 @@ extension App {
         exit(1)
       }
     }
+    guard defaults.bool(forKey: "checkUpdates"), !defaults.bool(forKey: "installUpdates"),
+      status.menu?.items.contains(where: { $0.action == #selector(showUpdates) }) == true
+    else { exit(1) }
+    model.set("installUpdates", true)
+    model.set("checkUpdates", false)
+    guard !defaults.bool(forKey: "installUpdates") else { exit(1) }
+    model.set("installUpdates", true)
+    guard defaults.bool(forKey: "checkUpdates") else { exit(1) }
+    model.set("installUpdates", false)
+    updates.perform()
+    guard !updates.state.busy else { exit(1) }
+    print("Update menu, preferences and offline test mode OK")
     model.set("pointer", Pointer.paw.rawValue)
     model.set("inFront", true)
     let point = NSPoint(x: 420, y: 280)
@@ -468,6 +480,10 @@ extension App {
         snapshot(language + "-actions", drawer: .settings, tab: .actions)
         select("orange")
         snapshot(language + "-general", drawer: .settings, tab: .general)
+        updates.received(UpdatePackage(version: "1.2.3", size: 1, digest: ""))
+        preferences.showUpdateRow = 1
+        snapshot(language + "-updates", drawer: .settings, tab: .general)
+        updates.received(nil)
       }
       if let suite = testSuite { defaults.removePersistentDomain(forName: suite) }
     }

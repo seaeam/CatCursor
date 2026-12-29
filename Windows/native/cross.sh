@@ -19,4 +19,4 @@ esac
 "$target-w64-mingw32-clang++" -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers \
     -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -I"$out" -static -municode -mwindows \
     main.cpp "$out/$arch.o" -lchakrart -lgdiplus -lgdi32 -luser32 -lshell32 -lshlwapi \
-    -lole32 -lshcore -lwinmm -lcomdlg32 -ladvapi32 -luuid -s -o "$out/../CatCursor-Windows-$arch.exe"
+    -lole32 -lshcore -lwinmm -lcomdlg32 -ladvapi32 -lwinhttp -lbcrypt -lversion -luuid -s -o "$out/../CatCursor-Windows-$arch.exe"

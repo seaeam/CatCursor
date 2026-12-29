@@ -40,28 +40,35 @@ struct SettingsDrawer: View {
           compact: true
         ) { model.family = Family(rawValue: $0) ?? .cats }
       }
-      ScrollView {
-        VStack(alignment: .leading, spacing: 12) {
-          switch drawer {
-          case .pets: pets
-          case .settings:
-            switch model.tab {
-            case .cursor: cursor
-            case .actions: actions
-            case .general: general
+      ScrollViewReader { reader in
+        ScrollView {
+          VStack(alignment: .leading, spacing: 12) {
+            switch drawer {
+            case .pets: pets
+            case .settings:
+              switch model.tab {
+              case .cursor: cursor
+              case .actions: actions
+              case .general: general
+              }
+            case .states: states
             }
-          case .states: states
           }
+          .frame(width: 275).padding(.top, 16).padding(.bottom, 24)
+          .frame(maxWidth: .infinity)
         }
-        .frame(width: 275).padding(.top, 16).padding(.bottom, 24)
-        .frame(maxWidth: .infinity)
+        .scrollIndicators(.hidden)
+        .id([
+          drawer == .settings ? model.tab.rawValue : -1, drawer == .pets ? model.family.rawValue : -1,
+        ])
+        .transition(
+          .asymmetric(insertion: .offset(y: 12).combined(with: .opacity), removal: .opacity))
+        .onChange(of: model.showUpdateRow, initial: true) { _, request in
+          guard request > 0, drawer == .settings, model.tab == .general else { return }
+          reader.scrollTo("updates", anchor: .center)
+          model.showUpdateRow = 0
+        }
       }
-      .scrollIndicators(.hidden)
-      .id([
-        drawer == .settings ? model.tab.rawValue : -1, drawer == .pets ? model.family.rawValue : -1,
-      ])
-      .transition(
-        .asymmetric(insertion: .offset(y: 12).combined(with: .opacity), removal: .opacity))
     }
     .font(.pet(14.5))
     .background(Palette.paper)
@@ -176,6 +183,35 @@ struct SettingsDrawer: View {
     }
   }
 
+  private var updates: some View {
+    let updater = app.updates
+    return group {
+      HStack(spacing: 6) {
+        rowLabel(l("软件更新", "Software update"), updater.detail)
+        Spacer(minLength: 0)
+        Button { updater.perform() } label: {
+          Text(updater.button).font(.pet(13, bold: true)).lineLimit(1).minimumScaleFactor(0.84)
+            .frame(width: l.chinese ? 92 : 102, height: 36)
+            .background(updater.state.canInstall ? Palette.gold : Palette.paper, in: Capsule())
+        }.disabled(updater.state.busy)
+      }.padding(.vertical, 12)
+      if updater.state.failed {
+        Button {
+          NSWorkspace.shared.open(URL(string: UpdatePackage.releases + "/latest")!)
+        } label: {
+          Text(l("前往发布页手动下载 ↗", "Download from GitHub ↗"))
+            .font(.pet(12.5, bold: true)).padding(.bottom, 12)
+        }
+      }
+      rule
+      option(l("自动检查更新", "Check automatically"),
+             l("每天后台检查一次", "Check once a day"), "checkUpdates")
+      rule
+      option(l("自动安装更新", "Install automatically"),
+             l("发现新版后自动下载并重启", "Download and restart the app"), "installUpdates")
+    }.id("updates")
+  }
+
   @ViewBuilder private var general: some View {
     let service = SMAppService.mainApp.status
     let shortcut = app.testing ? model.defaults.integer(forKey: "hotkey") : app.shortcut.index
@@ -209,6 +245,7 @@ struct SettingsDrawer: View {
         }
       }.padding(.vertical, 12)
     }
+    updates
     HStack {
       Text(l("界面语言", "Language"))
       Spacer()

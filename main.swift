@@ -217,6 +217,7 @@ final class App: NSObject, NSApplicationDelegate {
   var sleepTimer: Timer?, sessionTimer: Timer?
   var settings: NSWindow?
   lazy var preferences = SettingsModel(self)
+  lazy var updates = AppUpdater(self)
   let shortcut = Shortcut()
   var textInput = false
   var lastFrame = 0.0, statsStart = 0.0, worst = 0.0
@@ -261,7 +262,7 @@ final class App: NSObject, NSApplicationDelegate {
     if defaults.double(forKey: "scale") == 0.78 { defaults.set(Pet.mediumScale, forKey: "scale") }
     defaults.register(defaults: [
       "coat": "black", "scale": Pet.mediumScale, "sounds": true, "opacity": 1.0,
-      "showIcon": true, "soundVolume": 0.6, "shading": true,
+      "showIcon": true, "soundVolume": 0.6, "shading": true, "checkUpdates": true,
       "reactClicks": true, "reactScroll": true, "reactVolume": true,
       "showInCaptures": true, "showEverywhere": true,
       "pointer": defaults.bool(forKey: "keepPointer")
@@ -321,8 +322,11 @@ final class App: NSObject, NSApplicationDelegate {
       NSWorkspace.shared.notificationCenter.addObserver(
         self, selector: #selector(workspaceChanged), name: name, object: nil)
     }
+    paused = args.contains("--updated") && args.contains("--paused")
     apply()
-    if (!status.isVisible || args.contains("--settings")) && !testing && !openedAtLogin {
+    updates.schedule()
+    if (!status.isVisible || args.contains("--settings")) && !testing && !openedAtLogin
+      && !args.contains("--updated") {
       openSettings()
     }
     if args.contains("--benchmark-settings") { benchmark.run() }

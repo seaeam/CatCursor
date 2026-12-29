@@ -33,3 +33,6 @@ bin="dist/test-$(uname -m)/猫猫光标.app/Contents/MacOS/CatCursor"
 mkdir -p dist/test-images
 "$bin" --self-test --test-controls --offscreen
 CAT_TEST_SETTINGS="$PWD/dist/test-images" "$bin" --self-test --all-poses
+cp Resources/updates.js dist/
+xcrun swiftc macOS/UpdatePackage.swift Tests/UpdatePackageTest.swift -o dist/update-test
+dist/update-test

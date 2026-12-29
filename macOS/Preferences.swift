@@ -88,6 +88,7 @@ final class SettingsModel: ObservableObject {
   @Published var visible = true
   @Published var drawer: Drawer?
   @Published var tab = SettingsTab.cursor
+  @Published var showUpdateRow = 0
   @Published var family = Family.cats
   @Published var playing: (name: String, start: Date, duration: Double)?
   @Published var fileError = false
@@ -121,6 +122,17 @@ final class SettingsModel: ObservableObject {
 
   func set(_ key: String, _ value: Any) {
     defaults.set(value, forKey: key)
+    if key == "checkUpdates" || key == "installUpdates" {
+      if key == "checkUpdates" && !defaults.bool(forKey: key) {
+        defaults.set(false, forKey: "installUpdates")
+      }
+      if key == "installUpdates" && defaults.bool(forKey: key) {
+        defaults.set(true, forKey: "checkUpdates")
+      }
+      app.updates.schedule()
+      objectWillChange.send()
+      return
+    }
     if key == "coat" {
       app.sounds.stop()
       playing = nil
@@ -261,6 +273,10 @@ extension App: NSWindowDelegate {
     }
     add(l("设置…", "Settings…"), #selector(openSettings))
     m.items.first?.keyEquivalent = ","
+    let updateTitle = updates.state.canInstall
+      ? l("立即更新到 v\(updates.version)", "Update to v\(updates.version)")
+      : updates.state.busy ? updates.button : l("检查更新…", "Check for updates…")
+    add(updateTitle, #selector(showUpdates))
     add(
       paused ? l("恢复猫猫光标", "Resume Cat cursor") : l("暂停并恢复系统光标", "Pause and restore pointer"),
       #selector(toggle))

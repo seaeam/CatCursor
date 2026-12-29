@@ -30,7 +30,7 @@ struct Resource {
 };
 
 // The Windows SDK's Edge JSRT ABI, also available in MinGW's libchakrart.
-// Only the bundled rig is executable. Presets are passed as string values.
+// Only bundled scripts are executable. External data is passed as string values.
 namespace jsrt {
 using Ref = void *;
 extern "C" {
@@ -83,17 +83,17 @@ struct Engine {
             JsRelease(context, nullptr);
         JsDisposeRuntime(runtime);
     }
-    void init() {
+    void init(int resource = 102, const wchar_t *entry = L"dispatch") {
         verify(JsCreateRuntime(0, nullptr, &runtime));
         verify(JsCreateContext(runtime, &context));
         verify(JsAddRef(context, nullptr));
         verify(JsSetCurrentContext(context));
         verify(JsGetGlobalObject(&global));
-        Resource script(102);
+        Resource script(resource);
         auto source = wide((const char *)script.p, script.size);
         Ref result = nullptr, id = nullptr;
-        verify(JsRunScript(source.c_str(), 0, L"motion.js", &result));
-        verify(JsGetPropertyIdFromName(L"dispatch", &id));
+        verify(JsRunScript(source.c_str(), 0, resource == 102 ? L"motion.js" : L"updates.js", &result));
+        verify(JsGetPropertyIdFromName(entry, &id));
         verify(JsGetProperty(global, id, &dispatch));
         verify(JsAddRef(dispatch, nullptr));
     }
@@ -112,8 +112,8 @@ struct Engine {
         verify(JsPointerToString(s.data(), s.size(), &r));
         return r;
     }
-    template <typename... A> Ref call(int op, const A &...a) {
-        Ref args[] = {global, arg(op), arg(a)...}, result = nullptr;
+    template <typename... A> Ref call(const A &...a) {
+        Ref args[] = {global, arg(a)...}, result = nullptr;
         verify(JsCallFunction(dispatch, args, (unsigned short)std::size(args), &result));
         return result;
     }

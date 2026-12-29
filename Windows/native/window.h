@@ -4,6 +4,8 @@
 #include <commdlg.h>
 #include <shellapi.h>
 #include <thread>
+#include <future>
+#include <ctime>
 
 namespace ui {
 struct Window : SettingsView {
@@ -12,6 +14,91 @@ struct Window : SettingsView {
     bool done = false, error = false, tracking = false;
     double deadline = 0;
     int refreshRate = 60;
+    static constexpr UINT_PTR checkTimer = 100;
+    bool automatic = false;
+    std::future<updates::Package> release;
+    std::future<std::vector<BYTE>> download;
+
+    void scheduleUpdate() {
+        if (!shared)
+            return;
+        KillTimer(hwnd, checkTimer);
+        if (cfg.checkUpdates) {
+            auto now = std::time(nullptr);
+            auto delay = canInstall() || updating() ? 86400LL
+                         : cfg.nextUpdateCheck > now ? cfg.nextUpdateCheck - now : 10LL;
+            SetTimer(hwnd, checkTimer, UINT(std::clamp(delay, 10LL, 86400LL) * 1000), nullptr);
+        }
+    }
+    void updatePhase(Phase next) {
+        phase = next;
+        shared->updateAvailable = canInstall();
+        top.valid = card.valid = false;
+        dirty = true;
+    }
+    // Workers own their data and never keep the window object alive on quit.
+    template<class Function> auto background(Function job) {
+        std::packaged_task<decltype(job())()> task(std::move(job));
+        auto result = task.get_future();
+        std::thread([w = hwnd, work = std::move(task)]() mutable {
+            work();
+            PostMessage(w, updateDone, 0, 0);
+        }).detach();
+        return result;
+    }
+    void startUpdate(bool scheduled, bool install) {
+        if (!shared || updating())
+            return;
+        automatic = scheduled;
+        try {
+            if (install && canInstall()) {
+                updatePhase(Phase::Downloading);
+                download = background([p = package] { return p.download(); });
+            } else {
+                updatePhase(Phase::Checking);
+                release = background([] { return updates::Package::latest(); });
+            }
+        } catch (...) {
+            updatePhase(install ? Phase::InstallFailed : Phase::CheckFailed);
+        }
+    }
+    void completeUpdate() {
+        if (phase == Phase::Checking) {
+            if (!release.valid() || release.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+                return;
+            if (automatic && !cfg.checkUpdates) {
+                updatePhase(Phase::Idle);
+                return;
+            }
+            try {
+                package = release.get();
+                updatePhase(package.tag.empty() ? Phase::Current : Phase::Available);
+                cfg.nextUpdateCheck = canInstall() ? 0 : std::time(nullptr) + 86400;
+                if (canInstall() && automatic && cfg.installUpdates)
+                    startUpdate(true, true);
+            } catch (...) {
+                updatePhase(Phase::CheckFailed);
+                cfg.nextUpdateCheck = std::time(nullptr) + 3600;
+            }
+            publish();
+            scheduleUpdate();
+        } else if (phase == Phase::Downloading && download.valid() &&
+                   download.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            if (automatic && !cfg.installUpdates) {
+                download = {};
+                updatePhase(Phase::Available);
+                return;
+            }
+            try {
+                auto bytes = download.get();
+                updatePhase(Phase::Installing);
+                updates::install(package, bytes, cfg.paused);
+                PostMessage(shared->control, WM_CLOSE, 0, 0);
+            } catch (...) {
+                updatePhase(Phase::InstallFailed);
+            }
+        }
+    }
     void updateRate() {
         MONITORINFOEX monitor{};
         monitor.cbSize = sizeof(monitor);
@@ -195,6 +282,25 @@ struct Window : SettingsView {
             case Startup:
                 cfg.startup = !cfg.startup;
                 break;
+            case UpdateNow:
+                startUpdate(false, canInstall());
+                return;
+            case DownloadManually:
+                ShellExecute(hwnd, L"open", L"https://github.com/seaeam/CatCursor/releases/latest",
+                             nullptr, nullptr, SW_SHOWNORMAL);
+                return;
+            case AutoCheck:
+                cfg.checkUpdates = !cfg.checkUpdates;
+                if (!cfg.checkUpdates)
+                    cfg.installUpdates = false;
+                scheduleUpdate();
+                break;
+            case AutoInstall:
+                cfg.installUpdates = !cfg.installUpdates;
+                if (cfg.installUpdates)
+                    cfg.checkUpdates = true;
+                scheduleUpdate();
+                break;
             case Hotkey:
                 cfg.hotkey = (cfg.hotkey + 1) % 4;
                 cfg.keyUnavailable = false;
@@ -274,6 +380,21 @@ struct Window : SettingsView {
     LRESULT message(UINT msg, WPARAM wp, LPARAM lp) {
         PointF pt = local(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
         switch (msg) {
+        case WM_TIMER:
+            if (wp == checkTimer && cfg.checkUpdates)
+                startUpdate(true, false);
+            return 0;
+        case updateDone:
+            completeUpdate();
+            return 0;
+        case showUpdates:
+            if (drawer != Settings)
+                open(Settings);
+            tab = 2;
+            resetScroll();
+            scrollTarget = 180;
+            startUpdate(false, wp != 0);
+            [[fallthrough]];
         case reopen:
             sync();
             ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
@@ -441,6 +562,7 @@ struct Window : SettingsView {
         updateRate();
         data.window = hwnd;
         sync();
+        scheduleUpdate();
         if (show)
             PostMessage(hwnd, reopen, 0, 0);
         bool initialized = false;

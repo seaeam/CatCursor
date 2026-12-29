@@ -305,6 +305,13 @@ inline void screenshots(ui::Window &v) {
         render(L"cursor", ui::Settings, 0);
         render(L"actions", ui::Settings, 0, 1);
         render(L"general", ui::Settings, 1, 2);
+        v.phase = ui::SettingsView::Phase::Available;
+        v.package.tag = L"1.2.3";
+        v.invalidate();
+        v.wheel(180);
+        v.render(0, {});
+        v.frame.save(wstring(L"windows-settings/") + (zh ? L"zh-" : L"en-") + L"updates.png");
+        v.phase = ui::SettingsView::Phase::Idle;
         render(L"states", ui::States, 0);
     }
 }
@@ -320,6 +327,9 @@ inline void selfTest(ui::Window &v, HINSTANCE instance) {
     std::stringstream legacy("orange\n78\n1\n");
     cfg.read(legacy);
     require(cfg.pet == 1 && cfg.size == 95 && cfg.yarn, "legacy preferences");
+    require(cfg.checkUpdates && !cfg.installUpdates, "update defaults");
+    cfg.installUpdates = true;
+    cfg.nextUpdateCheck = 1800000000;
     cfg.colors[1] = L"#F4C084";
     cfg.opacity = 61;
     cfg.size = 116;
@@ -332,6 +342,12 @@ inline void selfTest(ui::Window &v, HINSTANCE instance) {
     cfg.write(saved);
     other.read(saved);
     require(other.preset() == json, "settings round-trip");
+    require(other.installUpdates && other.nextUpdateCheck == cfg.nextUpdateCheck, "update persistence");
+    require(std::async(std::launch::async, [] {
+        const auto &version = updates::current();
+        auto json = L"{\"draft\":false,\"prerelease\":false,\"tag_name\":\"v" + version + L"\"}";
+        return !version.empty() && updates::Package::select(json, version).tag.empty();
+    }).get(), "embedded release parser and executable version");
     log << "Preferences and presets passed" << std::endl;
     ui::IdleLoop idle;
     ui::Shot still{0, 3, 1, true, L"", .75};
@@ -409,6 +425,16 @@ inline void selfTest(ui::Window &v, HINSTANCE instance) {
     click(837, 41);
     click(860, 181);
     require(v.drawer == ui::Settings && v.tab == 2, "navigation");
+    require(v.find({850, 525}) == ui::UpdateNow, "check for updates");
+    v.wheel(180);
+    v.render(0, {});
+    click(870, 474);
+    require(v.cfg.installUpdates && v.cfg.checkUpdates, "automatic install");
+    click(870, 410);
+    require(!v.cfg.installUpdates && !v.cfg.checkUpdates, "disable automatic checks");
+    click(870, 410);
+    require(v.cfg.checkUpdates && !v.cfg.installUpdates, "manual install");
+    log << "Update settings and embedded release parser passed" << std::endl;
     v.activate(ui::Tab);
     v.activate(ui::Pointer + Paw);
     v.render(0, {});

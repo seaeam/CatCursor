@@ -3,6 +3,7 @@
 102 RCDATA "../../dist/native/motion.js"
 103 RCDATA "../../dist/native/sounds.bin"
 104 RCDATA "../../Assets/AppIcon.png"
+105 RCDATA "../../Resources/updates.js"
 1 RT_MANIFEST "../app.manifest"
 1 VERSIONINFO
  FILEVERSION 0,1,1,0

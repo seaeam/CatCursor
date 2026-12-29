@@ -1,7 +1,15 @@
 #pragma once
 #include "controls.h"
+#include "update_package.h"
 namespace ui {
 struct SettingsView : Controls {
+    enum class Phase { Idle, Checking, Current, Available, Downloading, Installing, CheckFailed, InstallFailed };
+    Phase phase = Phase::Idle;
+    updates::Package package;
+    bool canInstall() const { return phase == Phase::Available || phase == Phase::InstallFailed; }
+    bool updating() const {
+        return phase == Phase::Checking || phase == Phase::Downloading || phase == Phase::Installing;
+    }
     Surface background, frame, hero, baseLayer, drawerPaper;
     // Cache non-moving parts as separate, DPI-native layers. A spring moves
     // the drawer and action strip by copying pixels, without redoing text,
@@ -244,6 +252,8 @@ struct SettingsView : Controls {
         pen.SetLineJoin(LineJoinRound);
         g->DrawPolygon(&pen, points, 32);
         g->DrawEllipse(&pen, 833.6f, 37.6f, 6.8f, 6.8f);
+        if (canInstall())
+            oval(851, 27, 10, 10, gold);
         hit(Avatar, {870, 11, 60, 60});
         oval(900, 41, 60, 60, gold);
         oval(900, 41, 55, 55, paper);
@@ -356,6 +366,51 @@ struct SettingsView : Controls {
         line(884, 529 - gap, 890, 535 - gap, 1.5f);
         line(890, 535 - gap, 884, 541 - gap, 1.5f);
     }
+    float updateRows() {
+        const bool failed = phase == Phase::InstallFailed || phase == Phase::CheckFailed;
+        float extra = failed ? 30.f : 0.f;
+        box({633, 492, 275, 198 + extra}, 20, gray);
+        label(tr(L"软件更新", L"Software update"), 649, 516, 115, 14.5f);
+        wstring detail = L"v" + updates::current();
+        const wchar_t *button = tr(L"检查更新", L"Check now");
+        if (canInstall() || phase == Phase::Downloading || phase == Phase::Installing)
+            detail += L" → v" + package.tag;
+        switch (phase) {
+        case Phase::Current:
+            detail += tr(L" · 已是最新", L" · Up to date");
+            break;
+        case Phase::Checking:
+            button = tr(L"检查中…", L"Checking…");
+            break;
+        case Phase::Available:
+            button = tr(L"立即更新", L"Update now");
+            break;
+        case Phase::Downloading:
+            button = tr(L"下载中…", L"Downloading…");
+            break;
+        case Phase::Installing:
+            button = tr(L"安装中…", L"Installing…");
+            break;
+        case Phase::CheckFailed:
+        case Phase::InstallFailed:
+            detail = canInstall() ? tr(L"更新失败", L"Update failed") : tr(L"检查失败", L"Check failed");
+            button = tr(L"重试", L"Retry");
+            hit(DownloadManually, {649, 556, 242, 28});
+            label(tr(L"前往发布页手动下载 ↗", L"Download from GitHub ↗"), 649, 567, 242, 12.5f, true);
+            break;
+        default: break;
+        }
+        label(detail, 649, 538, 136.f, 12.5f, false, muted);
+        float width = cfg.zh ? 92.f : 102.f;
+        pill(UpdateNow, {892 - width, 508, width, 36}, button, 13, canInstall() ? gold : paper);
+        divider(560 + extra);
+        row(AutoCheck, 560 + extra, 64, tr(L"自动检查更新", L"Check automatically"),
+            tr(L"每天后台检查一次", L"Check once a day"), cfg.checkUpdates);
+        divider(624 + extra);
+        row(AutoInstall, 624 + extra, 66, tr(L"自动安装更新", L"Install automatically"),
+            tr(L"发现新版后自动下载并重启", L"Download and restart the app"), cfg.installUpdates);
+        return 210 + extra;
+    }
     void generalPage() {
         box({633, 218, 275, 262}, 20, gray);
         row(Sounds, 218, 66, tr(L"动物音效", L"Sounds"),
@@ -371,16 +426,17 @@ struct SettingsView : Controls {
                                   tr(L"关闭", L"Off")};
         pill(Hotkey, {784, 426, 108, 36},
              cfg.keyUnavailable ? tr(L"不可用", L"Unavailable") : names[cfg.hotkey], 13);
-        box({633, 492, 275, 60}, 20, gray);
-        label(tr(L"界面语言", L"Language"), 649, 522, 90, 14.5f);
-        segment(Lang, !cfg.zh, {742, 501, 158, 42}, {L"中文", L"English"});
-        box({633, 564, 275, 150}, 20, gray);
-        row(Power, 564, 68, tr(L"低占用模式", L"Low power mode"),
+        float dy = updateRows();
+        box({633, 492 + dy, 275, 60}, 20, gray);
+        label(tr(L"界面语言", L"Language"), 649, 522 + dy, 90, 14.5f);
+        segment(Lang, !cfg.zh, {742, 501 + dy, 158, 42}, {L"中文", L"English"});
+        box({633, 564 + dy, 275, 150}, 20, gray);
+        row(Power, 564 + dy, 68, tr(L"低占用模式", L"Low power mode"),
             tr(L"最高 60 帧，睡着后降至 10 帧", L"Limit to 60 FPS, 10 while asleep"), cfg.lowPower);
-        divider(632);
-        row(Icon, 632, 82, tr(L"显示托盘图标", L"Show tray icon"),
+        divider(632 + dy);
+        row(Icon, 632 + dy, 82, tr(L"显示托盘图标", L"Show tray icon"),
             tr(L"隐藏后重新打开应用即可返回设置", L"Reopen the app if the icon is hidden"), cfg.icon);
-        maxScroll = 117;
+        maxScroll = 117 + dy;
     }
     void petsPage() {
         int n = 0;
