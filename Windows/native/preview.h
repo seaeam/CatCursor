@@ -26,8 +26,10 @@ struct Shot {
     int height() const { return thumbnail ? 140 : clip == 3 ? 212 : 312; }
     int baseline() const { return thumbnail ? 102 : height() / 2 + (clip == 3 ? 71 : 84); }
     const double *sample(Motion &vm) const {
+        // The rig switches to its fine contour grid above 3. Use the same
+        // geometry as macOS even when the output surface is only 1x or 2x.
         return vm.frame(5, animals[pet].key, clips[clip].key, phase, facing, shaded, color, weight, x, y, hx,
-                        hy, tracking, thumbnail ? 2 : std::min(3, ratio + 1));
+                        hy, tracking, 4);
     }
     void draw(Motion &vm, draw::Painter &painter, draw::Surface &dest, const double *paths = nullptr) const {
         dest.resize(width() * ratio, height() * ratio);
@@ -56,7 +58,7 @@ class IdleLoop {
             return slot.paths.data();
         const double *paths = shot.sample(vm);
         size_t count = size_t(paths[0]);
-        if (count * sizeof(double) <= 24 * 1024 * 1024 / slots.size()) {
+        if (count * sizeof(double) <= 32 * 1024 * 1024 / slots.size()) {
             slot.paths = std::vector<double>(paths, paths + count);
             slot.shot = shot;
         }

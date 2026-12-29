@@ -17,15 +17,10 @@ inline double now() {
 }
 
 constexpr int familyOf(int pet) {
-    return pet < 2 ? 0 : pet < 6 ? 1 : pet == 6 ? 2 : pet < 9 ? 3 : 4;
+    return animals[pet].family;
 }
 constexpr int sizes[] = {55, 95, 116};
 enum Marker { Paw, Dot, Arrow, Both };
-constexpr int inks[] = {0x050505, 0xb4520f, 0x93603c, 0x9c8260, 0x050505, 0xda9a40,
-                        0x302542, 0xda9a40, 0x78828f, 0xdb6224, 0xaf4729, 0xf15f41};
-constexpr const wchar_t *englishPets[] = {L"Shorthair", L"Tabby",  L"Brown dog", L"Pug",
-                                          L"Dachshund", L"Golden", L"Spider",    L"Hamster",
-                                          L"Rabbit",    L"Fox",    L"Red panda", L"Crab"};
 constexpr const wchar_t *englishClips[] = {
     L"Stand",    L"Walk",      L"Run",       L"Sit",    L"Loading", L"Lie down", L"Sleep", L"Wake up",
     L"Left paw", L"Right paw", L"Both paws", L"Tumble", L"Spin",    L"Stretch",  L"Call",  L"Roll"};
@@ -47,10 +42,13 @@ struct Config {
     bool checkUpdates = true, installUpdates = false;
     long long nextUpdateCheck = 0;
     std::array<wstring, std::size(animals)> colors{};
+    // The update fields have a fixed position in v0.1.1. Append new colours
+    // by key so old builds and future additions can both read the same files.
+    static constexpr int legacyColors = 12;
     const wchar_t *key() const { return animals[pet].key; }
     const wstring &tint() const { return colors[pet]; }
-    int rgb() const { return tint().empty() ? inks[pet] : int(wcstol(tint().c_str() + 1, nullptr, 16)); }
-    const wchar_t *name(int i) const { return zh ? animals[i].zh : englishPets[i]; }
+    int rgb() const { return tint().empty() ? animals[pet].ink : int(wcstol(tint().c_str() + 1, nullptr, 16)); }
+    const wchar_t *name(int i) const { return zh ? animals[i].zh : animals[i].en; }
     const wchar_t *tr(const wchar_t *cn, const wchar_t *en) const { return zh ? cn : en; }
     void read(std::istream &in) {
         std::string coat;
@@ -66,17 +64,23 @@ struct Config {
         volume = std::clamp(volume, 0, 100);
         pointer = std::clamp(pointer, 0, 3);
         hotkey = std::clamp(hotkey, 0, 3);
-        for (auto &color : colors) {
-            std::string v;
-            if (!(in >> v))
-                break;
+        auto readColor = [&](int i, const std::string &v) {
             if (v.size() == 7 && v[0] == '#' &&
                 v.find_first_not_of("0123456789ABCDEFabcdef", 1) == std::string::npos)
-                color = wstring(v.begin(), v.end());
-        }
+                colors[i] = wstring(v.begin(), v.end());
+        };
+        colors.fill({});
+        std::string value;
+        for (int i = 0; i < legacyColors && (in >> value); ++i)
+            readColor(i, value);
         // Older preference files end with the last coat colour.
         in >> checkUpdates >> installUpdates >> nextUpdateCheck;
         installUpdates = installUpdates && checkUpdates;
+        while (in >> coat >> value) {
+            int i = petIndex(wstring(coat.begin(), coat.end()));
+            if (i >= legacyColors)
+                readColor(i, value);
+        }
     }
     void write(std::ostream &out) const {
         // Keep the coat, scale and yarn settings of the original Windows build.
@@ -86,9 +90,12 @@ struct Config {
             << shading << ' ' << front << ' ' << everywhere << ' ' << captures << ' ' << clicks << ' '
             << scroll << ' ' << reactVolume << ' ' << sounds << ' ' << lowPower << ' ' << icon << ' ' << zh
             << ' ' << opacity << ' ' << volume << ' ' << pointer << ' ' << hotkey << '\n';
-        for (const auto &c : colors)
-            out << (c.empty() ? "-" : ascii(c)) << '\n';
+        for (int i = 0; i < legacyColors; ++i)
+            out << (colors[i].empty() ? "-" : ascii(colors[i])) << '\n';
         out << checkUpdates << ' ' << installUpdates << ' ' << nextUpdateCheck << '\n';
+        for (int i = legacyColors; i < int(colors.size()); ++i)
+            if (!colors[i].empty())
+                out << ascii(animals[i].key) << ' ' << ascii(colors[i]) << '\n';
     }
     bool importPet(Motion &engine, const wstring &json) {
         if (json.empty() || json.size() > 4096)

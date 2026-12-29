@@ -1,4 +1,5 @@
 #pragma once
+#include "animation.h"
 #include "marker.h"
 #include "cursor_dot.h"
 #include <shellscalingapi.h>
@@ -18,14 +19,15 @@ struct Desktop {
         HMONITOR monitor;
         POINT origin;
         float units, dpi, x, y, width, height;
-        double t, size, wheelX, wheelY;
-        bool shading, busy;
+        double t, size, wheelX, wheelY, progress;
+        bool shading, busy, reduced;
         wstring tint, command;
         std::vector<Sample> points;
     };
     struct Result {
         int generation = 0;
         POINT pet{}, yarn{};
+        double progress = 0;
         bool sleeping = false, turning = false, hasBall = false;
     };
     // At most one model update is in flight. The input thread can still
@@ -92,10 +94,12 @@ struct Desktop {
                 vm.call(4, task.wheelX, task.wheelY, task.t * 1000);
             auto d =
                 vm.frame(1, task.t * 1000, reset ? 1. / 60 : std::clamp(task.t - last, .0001, .15), task.x,
-                         task.y, task.width, task.height, key, task.size, task.command, task.dpi, task.busy);
+                         task.y, task.width, task.height, key, task.size, task.command, task.dpi, task.busy,
+                         task.reduced ? 0. : task.progress);
             last = task.t;
             Result out;
             out.generation = task.generation;
+            out.progress = task.progress;
             out.sleeping = d[3] != 0;
             out.turning = d[4] != 0;
             auto draw = [&](draw::Layer &layer, const double *path) {
@@ -129,8 +133,106 @@ struct Desktop {
     // One stable motion unit per desktop, even when monitor scales differ.
     float units = 1, dpi = 1;
     bool sleeping = false, turning = false;
-    int style = -1, color = -1;
+    int style = -1, color = -1, markerAlpha = 255;
     double activeUntil = 0;
+    ui::CursorPresence presence;
+    bool reduced = false, fullScreen = false, blocked = false;
+    HWND foreground = nullptr;
+    POINT previous{};
+    double nextCheck = 0, previewUntil = 0;
+
+    static bool fillsDisplay(HWND w, HMONITOR monitor) {
+        if (!w || !monitor || !IsWindowVisible(w) || IsIconic(w) ||
+            w == GetDesktopWindow() || w == GetShellWindow())
+            return false;
+        wchar_t name[80]{};
+        GetClassNameW(w, name, 80);
+        if (!wcscmp(name, L"WorkerW") || !wcscmp(name, L"Progman") ||
+            !wcscmp(name, L"Shell_TrayWnd") || !wcscmp(name, L"Shell_SecondaryTrayWnd"))
+            return false;
+        if (IsZoomed(w) && (GetWindowLongPtr(w, GWL_STYLE) & WS_CAPTION))
+            return false;
+        RECT r{};
+        MONITORINFO info{sizeof(info)};
+        if (!GetWindowRect(w, &r) || !GetMonitorInfoW(monitor, &info))
+            return false;
+        auto &m = info.rcMonitor;
+        return ui::fillsMonitor(r.left, r.top, r.right, r.bottom, m.left, m.top, m.right, m.bottom);
+    }
+
+    using LayerOrder = std::array<const draw::Layer *, 3>;
+    LayerOrder backToFront(const Config &c) const {
+        // The preference changes the marker's order within the group only.
+        return c.front ? LayerOrder{&body, &ball, &dot} : LayerOrder{&dot, &body, &ball};
+    }
+    // All three windows remain topmost. Restore their order without activation
+    // if another application's floating window splits or covers the group.
+    void raise(const Config &c) {
+        blocked = false;
+        for (auto layer : backToFront(c)) {
+            if (layer->visible && !SetWindowPos(layer->hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                                                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE))
+                blocked = true;
+        }
+        // A protected surface may remain above all ordinary topmost windows.
+        // In that case restore the system scheme instead of leaving a blank cursor.
+        if (dot.visible && covered(lastMarker))
+            blocked = true;
+    }
+    template <typename Intersects> bool coveredAbove(HWND top, Intersects intersects) const {
+        if (!top)
+            return false;
+        if (!IsWindowVisible(top))
+            return true;
+        for (int i = 0; i < 32 && (top = GetWindow(top, GW_HWNDPREV)); i++) {
+            if (top == body.hwnd || top == dot.hwnd || top == ball.hwnd || !IsWindowVisible(top))
+                continue;
+            RECT bounds{};
+            if (GetWindowRect(top, &bounds) && intersects(bounds))
+                return true;
+        }
+        return false;
+    }
+    bool covered(POINT at) const {
+        return dot.visible && coveredAbove(dot.hwnd, [&](RECT r) { return PtInRect(&r, at); });
+    }
+    bool groupCovered(const Config &c) const {
+        HWND back = nullptr;
+        RECT frames[3]{};
+        int count = 0;
+        for (auto layer : backToFront(c)) {
+            if (!layer->visible)
+                continue;
+            if (!back)
+                back = layer->hwnd;
+            if (GetWindowRect(layer->hwnd, &frames[count]))
+                count++;
+        }
+        return coveredAbove(back, [&](RECT r) {
+            RECT overlap{};
+            for (int i = 0; i < count; i++)
+                if (IntersectRect(&overlap, &frames[i], &r))
+                    return true;
+            return false;
+        });
+    }
+    void scene(const Config &c, POINT pt, double time, bool active) {
+        HWND current = GetForegroundWindow();
+        if (pt.x != previous.x || pt.y != previous.y || current != foreground)
+            presence.activity(time);
+        previous = pt;
+        if (current != foreground || time >= nextCheck) {
+            if (!presence.hidden() && (current != foreground || blocked || groupCovered(c)))
+                raise(c);
+            foreground = current;
+            fullScreen = fillsDisplay(current, monitor);
+            BOOL animations = TRUE;
+            SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0);
+            reduced = !animations;
+            nextCheck = time + .25;
+        }
+        presence.step(time, fullScreen, active || time < previewUntil, reduced);
+    }
     void reset() {
         ++generation;
         samples.clear();
@@ -154,10 +256,12 @@ struct Desktop {
             reset();
         }
         monitor = m;
+        nextCheck = 0;
         dpi = displayScale(m);
         style = -1;
     }
     void move(POINT pt, double time) {
+        presence.activity(time);
         activeUntil = time + .5;
         if (monitor && PtInRect(&area, pt)) {
             Sample p{(pt.x - area.left) / units, (pt.y - area.top) / units, time};
@@ -195,17 +299,17 @@ struct Desktop {
         guard.unlock();
         if (c.paused || out.generation != generation)
             return false;
-        sleeping = out.sleeping && now() >= activeUntil;
+        sleeping = !out.progress && out.sleeping && now() >= activeUntil;
         turning = out.turning;
-        bool first = !body.visible;
-        body.show(area.left + out.pet.x, area.top + out.pet.y, (c.opacity * 255 + 50) / 100);
+        bool first = !body.visible || (out.hasBall && !ball.visible);
+        body.show(area.left + out.pet.x, area.top + out.pet.y,
+                  int(round(c.opacity * 2.55 * (1 - out.progress))));
         if (out.hasBall)
             ball.show(area.left + out.yarn.x, area.top + out.yarn.y);
         else
             ball.hide();
-        if (first && dot.visible)
-            SetWindowPos(dot.hwnd, c.front ? HWND_TOPMOST : body.hwnd, 0, 0, 0, 0,
-                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        if (first)
+            raise(c);
         return true;
     }
     POINT lastMarker{};
@@ -221,13 +325,14 @@ struct Desktop {
         bool system = c.pointer >= Arrow || GetSystemMetrics(SM_REMOTESESSION);
         CURSORINFO info{sizeof(info)};
         bool text = !c.everywhere && GetCursorInfo(&info) && info.hCursor == LoadCursor(nullptr, IDC_IBEAM);
-        if (c.pointer == Arrow || carrying || text)
+        if (c.pointer == Arrow || carrying || text || presence.hidden())
             dot.hide();
         else {
             bool paw = c.pointer == Paw;
             int side = int(std::round((paw ? 32 : 16) * dpi));
             float x = pt.x - side * .5f, y = pt.y - side * (paw ? .66f : .5f);
-            if (!dot.visible || c.pointer != style || color != c.rgb() || dot.w != side) {
+            bool redraw = c.pointer != style || color != c.rgb() || dot.w != side;
+            if (redraw) {
                 dot.resize(side, side);
                 style = c.pointer;
                 color = c.rgb();
@@ -237,14 +342,19 @@ struct Desktop {
                 g.ScaleTransform(dpi, dpi);
                 draw::marker(g, style, color, side * .5f / dpi, side * .5f / dpi, paw ? 32.f : 16.f);
                 dot.flush();
-                dot.show(x, y);
+            }
+            int alpha = int(round(255 * presence.marker()));
+            bool first = !dot.visible;
+            if (first || redraw || alpha != markerAlpha) {
+                markerAlpha = alpha;
+                dot.show(x, y, alpha);
                 lastMarker = pt;
-                SetWindowPos(dot.hwnd, c.front ? HWND_TOPMOST : body.hwnd, 0, 0, 0, 0,
-                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                if (first || redraw)
+                    raise(c);
             } else
                 moveMarker(pt);
         }
-        cursor.set(system ? 0 : c.everywhere ? 2 : 1);
+        cursor.set(system || blocked ? 0 : c.everywhere ? 2 : 1);
     }
     bool request(const Config &c, POINT pt, double time, const wstring &command, bool busy) {
         if (working)
@@ -265,8 +375,10 @@ struct Desktop {
                       c.size * .01,
                       wheelX,
                       wheelY,
+                      presence.progress,
                       c.shading,
                       busy,
+                      reduced,
                       c.tint(),
                       command,
                       {}};

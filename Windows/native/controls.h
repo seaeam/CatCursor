@@ -50,8 +50,8 @@ enum Id {
     SizeChoice = 70,
     Pointer = 80,
     Pet = 100,
-    ActionId = 120,
-    Tile = 150
+    ActionId = Pet + int(std::size(animals)),
+    Tile = ActionId + int(std::size(clips))
 };
 struct Hit {
     RectF rect;
@@ -324,6 +324,7 @@ struct Controls {
         float w = (r.Width - 6) / names.size(), x = r.X + 3, chosen = x + index * w, sw = w;
         auto width = [&](int i) {
             constexpr float widths[] = {46, 46, 59, 75, 43};
+            static_assert(std::size(widths) == std::size(families));
             return first == Group && !cfg.zh ? widths[i] : w;
         };
         chosen = x;
@@ -393,7 +394,7 @@ struct Controls {
         }
         if (avatar) {
             x += 4;
-            dy = pet == 6 || pet == 11 ? 16 : 49;
+            dy = float(animals[pet].avatarY);
         }
         int ratio = std::clamp(int(ceil(scale)), 2, 4);
         Thumb key(pet, clip, int(factor * 100 + .5f), ratio, cfg.shading, cfg.colors[pet]);

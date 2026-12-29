@@ -7,18 +7,37 @@ fs.mkdirSync(out,{recursive:true});
 const read = f => fs.readFileSync(path.join(__dirname,f),'utf8');
 const write = (file, data) => fs.writeFileSync(path.join(out,file),data);
 require('../../macOS/animals.js');
-const clips = [...read('../../macOS/Preferences.swift').matchAll(/\("(\w+)", "([^"]+)"\)/g)]
+const preferences = read('../../macOS/Preferences.swift');
+const clips = [...preferences.matchAll(/\("(\w+)", "([^"]+)"\)/g)]
   .filter(m=>CatClips.clips[m[1]]);
-const pets = [...read('../../macOS/Volume.swift').matchAll(/Pet\("(\w+)", "([^"]+)", "(\w+)", (\d+), "(\w+)", "(\w+)"\)/g)];
-if (new Set(clips.map(v=>v[1])).size!==16 || pets.length!==12) throw Error('Unexpected macOS catalog');
+const catalog = read('../../macOS/Volume.swift');
+const families = preferences.match(/enum Family[^{]+\{\s*case ([^\n]+)/)[1].split(', ');
+const titles = new Map([...preferences.matchAll(/case \.(\w+): return l\("([^"]+)", "([^"]+)"\)/g)]
+  .map(([,key,zh,en])=>[key, [zh,en]]));
+const pets = [...catalog.matchAll(/Pet\(\s*"(\w+)",\s*"([^"]+)",\s*"([^"]+)",\s*\.(\w+),\s*"#([\da-f]{6})",\s*(\d+),\s*"(\w+)",\s*(\d+),\s*"(\w+)",\s*"(\w+)"\s*\)/gi)];
+if (new Set(clips.map(v=>v[1])).size!==16 || !pets.length || families.some(k=>!titles.has(k)) ||
+    new Set(pets.map(v=>v[1])).size!==catalog.match(/\bPet\(/g).length ||
+    pets.some(row=>!families.includes(row[4]))) throw Error('Unexpected macOS catalog');
 const script = ['../../macOS/animals.js','../../Resources/yarn.js','../../macOS/Geometry.js',
+  '../../macOS/PetPatterns.js','../../macOS/PetModels.js','../../macOS/PetPresence.js',
   '../../macOS/Appearance.js','runtime.js'].map(read).join('\n;\n');
 const code = transformSync(script,{target:'es2015',charset:'ascii',format:'iife',legalComments:'none'}).code;
 write('motion.js','this.globalThis=this;\n'+read('compat.js')+'\n'+code);
 write('catalog.h',`#pragma once
-struct Animal {const wchar_t *key,*zh,*up;int sounds;const wchar_t *down,*happy;};
+struct Family { const wchar_t *zh,*en; };
+constexpr Family families[]={
+${families.map(key=>`    {L"${titles.get(key)[0]}",L"${titles.get(key)[1]}"}`).join(',\n')}
+};
+struct Animal {
+    const wchar_t *key,*zh,*en;
+    int family,ink,avatarY;
+    const wchar_t *up;
+    int sounds;
+    const wchar_t *down,*happy;
+};
 constexpr Animal animals[]={
-${pets.map(([,key,zh,up,count,down,happy])=>`{L"${key}",L"${zh}",L"${up}",${count},L"${down}",L"${happy}"}`).join(',\n')}
+${pets.map(([,key,zh,en,family,ink,avatar,up,count,down,happy])=>
+    `{L"${key}",L"${zh}",L"${en}",${families.indexOf(family)},0x${ink},${avatar},L"${up}",${count},L"${down}",L"${happy}"}`).join(',\n')}
 };
 struct Action {const wchar_t *key,*zh;double duration;int frames;bool loop;};
 constexpr Action clips[]={

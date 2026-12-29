@@ -290,12 +290,18 @@ const appearance = (() => {
         }
     }
 
-    function highlights(ctx, model, pose, {decal, DIM, project}, {coat}) {
-        if ((!shaded && !pose.eyes.focus) || pose.eyes.dizzy > .1 || pose.eyes.happy > .1 || pose.eyes.open < .7) return;
+    function highlights(ctx, model, pose, {decal, DIM, project, smooth}, {coat}) {
+        if ((!shaded && !pose.eyes.focus) || pose.eyes.dizzy > .1) return;
+        // Keep the reflection inside the narrowing lid as the pupil closes.
+        const smile = pose.eyes.happy || 0;
+        const light = smooth(pose.eyes.open,.18,.78) * (1 - smooth(smile,.1,.7));
+        if (!light) return;
         for (const side of [-1, 1]) {
-            const at = decal(model, side*DIM.eyeAz + pose.eyes.lookX*.09, DIM.eyeEl + pose.eyes.lookY*.09);
+            const eye = decal(model, side*DIM.eyeAz + pose.eyes.lookX*.09, DIM.eyeEl + pose.eyes.lookY*.09);
+            // Use the contour's tangent plane for the iris, pupil and glint.
+            const at = (x,y) => eye(x,y*(DIM.eyeH || 1) + x*side*(DIM.eyeTilt || 0));
             let dx=0,dy=0;
-            if (pose.eyes.focus && pose.eyes.open>.85 && at(0,0).f>.23) {
+            if (pose.eyes.focus && pose.eyes.open>.85 && smile<=.1 && at(0,0).f>.23) {
                 // The pupil moves in the tangent plane, clipped by the
                 // projected eye. Undo head roll to follow screen directions.
                 const axis=project(model.headAxes.x);
@@ -318,7 +324,7 @@ const appearance = (() => {
                 if (ring(0,0,DIM.eyeR)) {
                     ctx.save();
                     ctx.clip();
-                    ctx.fillStyle=coat.eye;
+                    ctx.fillStyle=(side>0 ? coat.eyeL : coat.eyeR) || coat.eye;
                     ctx.fill();
                     if (ring(dx,dy,DIM.eyeR*.78) || ring(0,0,DIM.eyeR*.78)) {
                         ctx.fillStyle=coat.pupil || '#050505';
@@ -327,8 +333,8 @@ const appearance = (() => {
                     ctx.restore();
                 }
             }
-            const shine = at(-1.6+dx, 1.8+dy);
-            if (shine.ok) spot(ctx, shine.u, shine.v, .96, 1.36, '#FFFFFF', Math.min(1, shine.f*2));
+            const shine = at(-1.6+dx, 1.8+dy-1.1*smile);
+            if (shine.ok) spot(ctx, shine.u, shine.v, .96, 1.36, '#FFFFFF', light*Math.min(1, shine.f*2));
         }
     }
 
@@ -422,9 +428,13 @@ const appearance = (() => {
         return {...pose,head:{...pose.head,yaw:pose.head.yaw-turn}};
     }
 
-    function draw(ctx, pose, options) {
-        pose=visiblePose(pose,options.state);
-        const m = rig.solve(pose);
+    function resolve(pose, state) {
+        pose = visiblePose(pose, state);
+        return {pose, model:rig.solve(pose)};
+    }
+
+    function draw(ctx, input, options) {
+        const {pose,model:m}=options.resolved || resolve(input,options.state);
         if (!['crab', 'spider'].includes(rig.coat)) {
             // Project soft contact shadows from each joint onto the floor.
             // Avoid the 8-11 overlapping outline meshes of the full shadow pass.
@@ -459,6 +469,8 @@ const appearance = (() => {
             return;
         }
         const crab = rig.coat === 'crab';
+        const retreat = options.retreat || 0;
+        const tuck = CatClips.tools.ss(.06,.77,retreat);
         const ink = '#25172C', white = '#FFF9F1', fur = coats[rig.coat].fur;
         const h = rig.project(m.head);
         const turn=Math.sin(pose.root.yaw), front=Math.cos(pose.root.yaw);
@@ -501,7 +513,7 @@ const appearance = (() => {
         }
         function claw(limb,rim) {
             const {side,up,reach,stride}=limb;
-            const x=side*(33+reach*6+stride*1.5)*(1-.28*sideView)+turn*6;
+            const x=side*(33+reach*6+stride*1.5-12*tuck)*(1-.28*sideView)+turn*6;
             const y=-6-14*up+turn*side*6;
             line(side*14,5,side*(27-7*sideView),9,x,y, rim ? 15 : 9,rim ? white : fur);
             ctx.save();
@@ -541,11 +553,12 @@ const appearance = (() => {
             const r=rim ? 2.9 : 0, legColor=rim ? white : lower;
             for (const {side,stride,up} of limbs) {
                 for (let i=0;i<(crab ? 3 : 4);i++) {
-                    const phase=(i%2 ? 1 : -1)*stride;
+                    const scuttle = crab ? Math.sin(retreat*Math.PI*4)*Math.sin(retreat*Math.PI) : 0;
+                    const phase=(i%2 ? 1 : -1)*(stride+scuttle);
                     // Spread the feet on both sides even at three-quarter yaw.
-                    const span=crab ? 9+6*i : 20+8*i;
+                    const span=crab ? 9+6*i : (20+8*i)*(1-.51*tuck);
                     const tx=side*(span+phase*1.7)*(1-sideView*.13)+turn*(1.5-i)*1.6;
-                    const ty=height-1-i*1.45-Math.max(0,phase)*4;
+                    const ty=height-1-i*1.45-Math.max(0,phase)*4-(crab ? 0 : tuck*(8+i));
                     if (crab) {
                         line(side*9,3,tx+side*4,ty-1,tx,ty,4+r*2,legColor);
                     } else {
@@ -622,7 +635,8 @@ const appearance = (() => {
         // quadruped. Anchor call bubbles and sleep symbols to its real face.
         const anchor=height+lift*.65+(pose.fx?.zzz ? 10 : -7);
         const head={x:h.x*.23+faceX,y:anchor/Math.cos(rig.ELEVATION),z:0};
-        rig.drawFx(ctx,pose,{},Object.assign(Object.create(m),{head}));
+        const view=options.view?.map((v,i)=>(v-(i%2 ? options.y : options.x))/options.scale);
+        rig.drawFx(ctx,pose,{view},Object.assign(Object.create(m),{head}));
         ctx.restore();
     }
 
@@ -647,6 +661,7 @@ const appearance = (() => {
     }
     rig.ANIMALS.panda.light=warm;
     rig.ANIMALS.fox.light=warm;
+    registerPetModels({rig, warm, bubbleLetters, visibility, mask, spot, highlights});
     // At preview scale keep a faint separation between folded paws.
     // On the live cursor the normal map supplies enough contrast on its own.
     const rimColors = Object.fromEntries(Object.entries(coats).map(([key,coat])=>[key,coat.rim]));
@@ -671,7 +686,7 @@ const appearance = (() => {
         coat.fur = color || (key === 'black' && shaded ? '#131419' : defaults.get(key));
         if (key === 'black') coat.pupil = shaded || color ? '#050505' : null;
     }
-    return {configure, draw};
+    return {configure, resolve, draw};
 })();
 
 const samplePaths = new Paths();
@@ -690,7 +705,6 @@ function samplePet(coat, clip, phase, facing, light, color, ratio, transition=1,
             p.head.roll += .09*headX - .075;
             p.eyes.lookX=focusX*.62;
             p.eyes.lookY=focusY*.6;
-            p.eyes.focus={x:focusX,y:focusY};
         } else {
             p.head.yaw += facing * (coat === 'panda' ? .92 : 1.04);
             p.head.roll += (light ? .07 : 0) + facing * (coat === 'panda' ? .04 : .14);
@@ -703,6 +717,12 @@ function samplePet(coat, clip, phase, facing, light, color, ratio, transition=1,
         sit.root.yaw += yaw;
         seated(sit);
         pose = CatPose.lerp(sit, pose, transition);
+    }
+    // The rig interpolates numeric channels. A pointer vector has to be
+    // attached after that step, including the return from a preview action.
+    if (tracking && (clip==='sit' || transition<1)) {
+        const weight=clip==='sit' ? 1 : 1-transition;
+        pose.eyes.focus={x:focusX*weight,y:focusY*weight};
     }
     samplePaths.start(0, 0);
     samplePaths.pixelRatio = ratio;

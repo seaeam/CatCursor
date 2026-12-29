@@ -1,4 +1,4 @@
-// Regenerate the checked-in artwork (icons, README hero, and macOS DMG assets)
+// Regenerate the checked-in artwork (icons, sleeping cat, and macOS DMG assets)
 // with the same procedural rig and yarn renderer used by the application.
 'use strict';
 
@@ -32,7 +32,8 @@ function createPetVM() {
         OffscreenCanvas: function(w, h) { return createCanvas(w, h); },
         document: {createElement: () => createCanvas(1, 1)},
     });
-    for (const rel of ['macOS/animals.js', 'Resources/yarn.js', 'macOS/Geometry.js', 'macOS/Appearance.js']) {
+    for (const rel of ['macOS/animals.js', 'Resources/yarn.js', 'macOS/Geometry.js',
+        'macOS/PetPatterns.js', 'macOS/PetModels.js', 'macOS/PetPresence.js', 'macOS/Appearance.js']) {
         let code = fs.readFileSync(path.join(root, rel), 'utf8');
         if (rel === 'macOS/Geometry.js') {
             code = code.replace(/class OffscreenCanvas[\s\S]*$/, '');
@@ -147,7 +148,7 @@ function sleepingCat({iconOnly}) {
         ctx.fill();
     }
 
-    // Center the cat itself in the transparent brand mark. Only the README shows the full scene.
+    // Center the cat in the transparent brand mark and include the mat in the full scene.
     petVM.appearance.configure('black', false, '');
     petVM.CatRig.coat = 'black';
     petVM.CatClips.animal = petVM.CatRig.animal;

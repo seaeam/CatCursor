@@ -94,7 +94,7 @@ struct RemoteInput {
   }
 }
 
-func overlay(_ rect: NSRect, level: Int) -> NSPanel {
+func overlay(_ rect: NSRect) -> NSPanel {
   let panel = NSPanel(
     contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
     defer: false)
@@ -105,7 +105,7 @@ func overlay(_ rect: NSRect, level: Int) -> NSPanel {
   panel.canHide = false
   panel.ignoresMouseEvents = true
   panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-  panel.level = .init(rawValue: Int(CGWindowLevelForKey(.cursorWindow)) + level)
+  panel.level = .init(rawValue: DesktopScene.overlayLevel)
   panel.animationBehavior = .none
   return panel
 }
@@ -168,11 +168,13 @@ final class App: NSObject, NSApplicationDelegate {
     ? "CatCursor.Tests." + UUID().uuidString : nil
   lazy var defaults: UserDefaults = testSuite.flatMap { UserDefaults(suiteName: $0) } ?? .standard
   let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-  // The paw and its shadow pass over the dot while the hotspot stays centered.
+  // Leave the system cursor and protected UI above the nonactivating layers.
   let dot = overlay(
-    NSRect(x: 0, y: 0, width: CursorDot.diameter, height: CursorDot.diameter), level: -3)
-  let panel = overlay(NSRect(x: 0, y: 0, width: 300, height: 300), level: -2)
-  let ball = overlay(NSRect(x: 0, y: 0, width: 300, height: 300), level: -1)
+    NSRect(x: 0, y: 0, width: CursorDot.diameter, height: CursorDot.diameter))
+  let panel = overlay(NSRect(x: 0, y: 0, width: 300, height: 300))
+  let ball = overlay(NSRect(x: 0, y: 0, width: 300, height: 300))
+  private var markerInFront = false
+  private var overlayOrder: [NSPanel] { markerInFront ? [panel, ball, dot] : [dot, panel, ball] }
   let body = Drawing(frame: NSRect(x: 0, y: 0, width: 300, height: 300))
   let wool = Drawing(frame: NSRect(x: 0, y: 0, width: 300, height: 300))
   // Keep all desktop JavaScript on one serial queue. The main thread owns
@@ -200,6 +202,10 @@ final class App: NSObject, NSApplicationDelegate {
     unsafeBitCast($0, to: (@convention(c) () -> boolean_t).self)
   }
   private var cursor = CursorVisibility()
+  private(set) var presence = CursorPresence()
+  private(set) var scene = DesktopScene()
+  private var reducedMotion = false
+  private var opacity = 1.0
   var hidden: Bool { cursor.hidden }
   var paused = false, sleeping = false, turning = false
   var dragging = false, blocked = false
@@ -230,8 +236,17 @@ final class App: NSObject, NSApplicationDelegate {
   var dragYarn: Bool { defaults.bool(forKey: "dragYarn") }
   var pixelRatio: CGFloat = 1
   var activeUntil = 0.0
+  var previewUntil = 0.0
   func mouseActivity() {
-    activeUntil = now + 0.5
+    let t = now
+    activeUntil = t + 0.5
+    presence.activity(at: t)
+    guard !scene.nativeOnly else { return }
+    if presence.progress > 0 && !carryingYarn && pointer != .system && !textInput {
+      moveDot(selfTestPoint ?? NSEvent.mouseLocation)
+      dot.alphaValue = 1
+      if !dot.isVisible { raiseOverlays(showing: dot) }
+    }
     wake()
   }
   var pet: Pet {
@@ -242,7 +257,7 @@ final class App: NSObject, NSApplicationDelegate {
   var lowPower: Bool { defaults.bool(forKey: "lowPower") || args.contains("--low-power") }
   var keepPointer: Bool {
     pointer == .both || pointer == .system || textInput || remote.active || remote.awaitingInput
-      || blocked
+      || blocked || scene.nativeOnly
   }
   var soundEnabled: Bool { defaults.bool(forKey: "sounds") && !testing }
   let args = CommandLine.arguments
@@ -283,18 +298,21 @@ final class App: NSObject, NSApplicationDelegate {
     panel.contentView = body
     ball.contentView = wool
     remote.checkUU()
-    for window in [panel, dot] {
+    for window in [panel, ball, dot] {
       NotificationCenter.default.addObserver(
         self, selector: #selector(visibilityChanged),
         name: NSWindow.didChangeOcclusionStateNotification, object: window)
     }
     // A separate guard runs even when the display link is asleep or suppressed.
-    sessionTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+    let guardTimer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
       self?.guardSession()
     }
+    sessionTimer = guardTimer
+    RunLoop.main.add(guardTimer, forMode: .common)
     let mask: NSEvent.EventTypeMask = [
       .mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp,
-      .rightMouseDown, .otherMouseDown, .scrollWheel, .rightMouseDragged, .otherMouseDragged,
+      .rightMouseDown, .otherMouseDown, .rightMouseUp, .otherMouseUp, .scrollWheel,
+      .rightMouseDragged, .otherMouseDragged,
     ]
     if let global = NSEvent.addGlobalMonitorForEvents(
       matching: mask, handler: { [weak self] e in self?.event(e) })
@@ -313,8 +331,9 @@ final class App: NSObject, NSApplicationDelegate {
     shortcut.toggle = { [weak self] in self?.toggle() }
     volume.silence = { [weak self] in self?.sounds.stop() }
     volume.changed = { [weak self] up in
-      guard let self, !self.paused, !self.dragging, !self.testing,
-        self.defaults.bool(forKey: "reactVolume")
+      // A volume key during a film must not bring a departing pet back.
+      guard let self, !self.paused, !self.scene.nativeOnly, !self.dragging, !self.testing,
+        self.presence.progress == 0, self.defaults.bool(forKey: "reactVolume")
       else { return }
       self.wake()
       self.drawFrame(up ? "up" : "down")
@@ -375,6 +394,8 @@ final class App: NSObject, NSApplicationDelegate {
   var nextUU = 0.0
   func guardSession() {
     guard !paused else { return }
+    updateScene()
+    guard !scene.nativeOnly else { return }
     if now >= nextUU {
       nextUU = now + 2
       let before = remote.active
@@ -385,13 +406,17 @@ final class App: NSObject, NSApplicationDelegate {
       }
       if before != remote.active { menu() }
     }
+    if blocked && !presence.hidden { raiseOverlays() }
     visibilityChanged()
     if sleeping && !testing && NSEvent.mouseLocation != lastPosition { mouseActivity() }
   }
 
   @objc func workspaceChanged() {
     guard !paused, !testing else { return }
+    updateScene()
+    guard !scene.nativeOnly else { return }
     mouseActivity()
+    raiseOverlays()
     // Dock app activation and Space changes can reset the cursor even
     // when the visibility API still reports our previous hide.
     syncCursor(refresh: true)
@@ -399,16 +424,69 @@ final class App: NSObject, NSApplicationDelegate {
 
   @objc func visibilityChanged() { syncCursor() }
 
+  private func raiseOverlays(showing target: NSPanel? = nil) {
+    guard !paused, !scene.nativeOnly, !presence.hidden else { return }
+    // Order from back to front without activating CatCursor or stealing clicks.
+    for window in overlayOrder where window.isVisible || window === target {
+      window.orderFrontRegardless()
+    }
+  }
+
+  private func updateScene() {
+    guard !testing else { return }
+    reducedMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    let p = NSEvent.mouseLocation
+    let display = DesktopScene.screen(at: p)
+    let next = display.map { DesktopScene.read(at: p, on: $0, layers: overlayOrder) }
+      ?? DesktopScene(nativeOnly: true)
+    changeScene(to: next)
+  }
+
+  func changeScene(to assessment: DesktopScene) {
+    var next = assessment
+    // Restoring the entire stack must not wake a sleeping pet or restart
+    // the fullscreen inactivity timer.
+    if next.needsRaise && !next.nativeOnly {
+      raiseOverlays()
+      next.needsRaise = false
+    }
+    guard scene != next else { return }
+    let wasNative = scene.nativeOnly
+    scene = next
+    if next.nativeOnly {
+      releaseCursor()
+      presence = CursorPresence()
+      dragging = false
+      carryingYarn = false
+      pressOrigin = nil
+      hideOverlays()
+    } else {
+      mouseActivity()
+      if wasNative { drawFrame() }
+    }
+  }
+
+  private func hideOverlays() {
+    resetMotion()
+    sounds.stop()
+    turning = false
+    for window in [dot, panel, ball] where window.isVisible { window.orderOut(nil) }
+    sleep()
+  }
+
   // Check the actual replacement. The pet can be temporarily occluded by
   // the Dock while the dot is still on screen. During yarn drags use the pet.
   private func syncCursor(refresh: Bool = false) {
-    guard !paused else {
+    guard !paused, !scene.nativeOnly else {
       releaseCursor()
       return
     }
     let replacement = carryingYarn ? panel : dot
-    blocked =
-      !panel.isVisible || !replacement.isVisible || !replacement.occlusionState.contains(.visible)
+    // Deliberately fading out is different from losing the replacement
+    // window. Never flash the arrow at the end of the full-screen exit.
+    blocked = !presence.hidden && pointer != .system && !textInput && (
+      !replacement.isVisible || (presence.progress == 0 &&
+        (!panel.isVisible || !replacement.occlusionState.contains(.visible))))
     if keepPointer || testing {
       releaseCursor()
       return
@@ -457,6 +535,11 @@ final class App: NSObject, NSApplicationDelegate {
     configureRate()
   }
 
+  func updateOpacity() {
+    opacity = min(1, max(0.1, defaults.double(forKey: "opacity")))
+    panel.alphaValue = opacity * (1 - presence.progress)
+  }
+
   func apply() {
     if !testing { shortcut.register(defaults.integer(forKey: "hotkey")) }
     sounds.gain = defaults.float(forKey: "soundVolume")
@@ -471,16 +554,21 @@ final class App: NSObject, NSApplicationDelegate {
       marker.tint = NSColor(hex: customColor.isEmpty ? pet.ink : customColor)
       marker.needsDisplay = true
     }
-    dot.level = .init(rawValue: panel.level.rawValue + (defaults.bool(forKey: "inFront") ? 1 : -1))
+    let inFront = defaults.bool(forKey: "inFront")
+    if markerInFront != inFront {
+      markerInFront = inFront
+      raiseOverlays()
+    }
     // Keep all three desktop layers together. Capture tools control the system pointer.
     let sharing: NSWindow.SharingType = defaults.bool(forKey: "showInCaptures") ? .readOnly : .none
     for overlay in [panel, ball, dot] { overlay.sharingType = sharing }
     status.isVisible = defaults.bool(forKey: "showIcon")
-    panel.alphaValue = min(1, max(0.1, defaults.double(forKey: "opacity")))
+    updateOpacity()
     if !soundEnabled { sounds.stop() }
     configureRate()
     if !paused {
-      wake()
+      if clockScreen == nil { updateScene() }
+      mouseActivity()
       drawFrame()
     }
     menu()
@@ -492,6 +580,7 @@ final class App: NSObject, NSApplicationDelegate {
       restore()
     } else {
       remote.checkUU()
+      updateScene()
       apply()
     }
     menu()
@@ -499,6 +588,9 @@ final class App: NSObject, NSApplicationDelegate {
 
   func restore() {
     releaseCursor()
+    presence = CursorPresence()
+    scene = DesktopScene()
+    previewUntil = 0
     wake()
     clock?.isPaused = true
     sounds.stop()
@@ -523,6 +615,9 @@ final class App: NSObject, NSApplicationDelegate {
       interactingWithSettings = false
     }
     guard !paused, !testing else { return }
+    guard !scene.nativeOnly else { return }
+    if e.type == .mouseMoved && e.deltaX == 0 && e.deltaY == 0
+      && NSEvent.mouseLocation == lastPosition { return }
     // Position the hotspot before processing queued gesture samples.
     if !carryingYarn && dot.isVisible { moveDot(NSEvent.mouseLocation) }
     let before = remote.active
@@ -572,7 +667,7 @@ final class App: NSObject, NSApplicationDelegate {
   private var lastMarkerTime = 0.0
 
   @objc func refresh(_ link: CADisplayLink) {
-    guard !paused else { return }
+    guard !paused, !scene.nativeOnly else { return }
     // System UI can consume global mouse events. Sample just the position
     // while asleep, leaving the expensive idle animation on its 10 Hz timer.
     let simulateDrag = args.contains("--benchmark-drag") || args.contains("--benchmark-settings")
@@ -616,23 +711,27 @@ final class App: NSObject, NSApplicationDelegate {
     if point != window.frame.origin { window.setFrameOrigin(point) }
     view.commands = commands
     view.needsDisplay = true
-    if !window.isVisible { window.orderFrontRegardless() }
+    if !window.isVisible { raiseOverlays(showing: window) }
   }
 
   func drawFrame(
     _ action: String = "",
-    testPoint: NSPoint? = nil, testLeft: Bool? = nil
+    testPoint: NSPoint? = nil, testLeft: Bool? = nil, testTime: Double? = nil
   ) {
-    guard !paused else { return }
+    guard !paused, !scene.nativeOnly else { return }
     let p = testPoint ?? selfTestPoint ?? NSEvent.mouseLocation
     if !carryingYarn && dot.isVisible { moveDot(p) }
-    let display = clockScreen?.frame.contains(p) == true ? clockScreen :
-      NSScreen.screens.first(where: { $0.frame.contains(p) }) ?? clockScreen ?? NSScreen.main
+    let display = clockScreen.map { NSMouseInRect(p, $0.frame, false) } == true ? clockScreen :
+      DesktopScene.screen(at: p) ?? clockScreen ?? NSScreen.main
     guard let display else { return }
-    followDisplay(display)
+    if display != clockScreen {
+      followDisplay(display)
+      updateScene()
+      guard !scene.nativeOnly else { return }
+    }
     let frame = desktopFrame ?? Self.bounds(of: NSScreen.screens.map(\.frame))
     guard !frame.isNull else { return }
-    let t = now
+    let t = testTime ?? now
     let dt = desktopFrame == nil ? 1.0 / 60 : min(0.15, max(0.0001, t - lastFrame))
     lastFrame = t
     if p != lastPosition { mouseActivity() }
@@ -645,8 +744,8 @@ final class App: NSObject, NSApplicationDelegate {
       turning = false
     }
     let wasDragging = dragging
-    let left = selfTestPoint == nil
-      ? !interactingWithSettings && NSEvent.pressedMouseButtons & 1 != 0 : selfTestLeft
+    let buttons = selfTestPoint == nil ? NSEvent.pressedMouseButtons : selfTestLeft ? 1 : 0
+    let left = !interactingWithSettings && buttons & 1 != 0
     if testLeft ?? left {
       if let start = pressOrigin {
         if hypot(p.x - start.x, p.y - start.y) >= 3 { dragging = true }
@@ -664,29 +763,40 @@ final class App: NSObject, NSApplicationDelegate {
       !args.contains("--self-test")
       && busyCursor.read(at: t, checkText: !defaults.bool(forKey: "showEverywhere"))
     textInput = !defaults.bool(forKey: "showEverywhere") && busyCursor.overText
+    let wasHidden = presence.hidden
+    presence.step(at: t, fullScreen: scene.fullScreen,
+                  active: buttons != 0 || dragging || wasDragging || loading || !action.isEmpty || t < previewUntil,
+                  reduced: reducedMotion)
+    if presence.hidden {
+      if !wasHidden { hideOverlays() }
+      return
+    }
+    if presence.progress > 0 { wake() }
+    if dot.alphaValue != presence.marker { dot.alphaValue = presence.marker }
     if carryingYarn || pointer == .system || textInput {
       if dot.isVisible { dot.orderOut(nil) }
     } else if !dot.isVisible {
       moveDot(p)
-      dot.orderFrontRegardless()
+      raiseOverlays(showing: dot)
     }
     let command = dragging ? (carryingYarn ? "drag" : "hold") : (wasDragging ? "drop" : action)
     let animal = pet
     syncCursor()
     let scale = defaults.double(forKey: "scale"), ratio = pixelRatio, token = generation
+    let progress = presence.progress, retreat = reducedMotion ? 0 : progress
     pendingPoses += 1
     poseQueue.async { [motion, weak self] in
       let result = Result {
         try motion.next([
           t * 1000, dt, p.x - frame.minX, frame.maxY - p.y, frame.width, frame.height,
-          animal.key, scale, command, 0, 0, ratio, loading,
+          animal.key, scale, command, 0, 0, ratio, loading, retreat,
         ])
       }
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
         self.pendingPoses -= 1
         guard !self.paused, token == self.generation else { return }
-        self.present(result, animal: animal, command: command, frame: frame, sampled: t)
+        self.present(result, animal: animal, command: command, frame: frame, sampled: t, progress: progress)
         if self.missedTick, self.pendingPoses == 0, let link = self.clock, !link.isPaused {
           self.refresh(link)
         }
@@ -696,10 +806,12 @@ final class App: NSObject, NSApplicationDelegate {
 
   private func present(
     _ result: Result<([Double], [Double]), Error>, animal: Pet, command: String,
-    frame: NSRect, sampled t: Double
+    frame: NSRect, sampled t: Double, progress: Double
   ) {
     do {
       let (a, b) = try result.get()
+      let alpha = opacity * (1 - progress)
+      if panel.alphaValue != alpha { panel.alphaValue = alpha }
       show(a, in: body, on: panel, screen: frame)
       show(b, in: wool, on: ball, screen: frame)
       visibilityChanged()
@@ -714,7 +826,7 @@ final class App: NSObject, NSApplicationDelegate {
       if soundEnabled && volume.audible && ["up", "down", "preview:meow"].contains(command) {
         sounds.call(animal, up: command != "down")
       }
-      if a[3] == 1 && t >= activeUntil { sleep() } else { wake() }
+      if a[3] == 1 && progress == 0 && t >= activeUntil { sleep() } else { wake() }
       stats(now)
     } catch {
       paused = true

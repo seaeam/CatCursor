@@ -103,34 +103,72 @@ struct Pet {
   static let mediumScale = 0.95
   let key: String
   let title: String
+  let english: String
+  let family: Family
+  let ink: String
+  let avatarY: Double
   let up: String
   let count: Int
   let down: String
   let happy: String
 
-  init(_ key: String, _ title: String, _ up: String, _ count: Int, _ down: String, _ happy: String)
-  {
+  init(
+    _ key: String, _ title: String, _ english: String, _ family: Family, _ ink: String,
+    _ avatarY: Double, _ up: String, _ count: Int, _ down: String, _ happy: String
+  ) {
     self.key = key
     self.title = title
+    self.english = english
+    self.family = family
+    self.ink = ink
+    self.avatarY = avatarY
     self.up = up
     self.count = count
     self.down = down
     self.happy = happy
   }
 
+  func name(_ l: Language) -> String { l(title, english) }
+
+  // Windows/native/pack.cjs builds its native catalog from the same rows.
+  // The first twelve positions also identify colours in pre-expansion Windows files.
   static let all = [
-    Pet("black", "黑猫", "meow", 4, "mew", "purr"),
-    Pet("orange", "橘猫", "meow", 4, "mew", "purr"),
-    Pet("dog", "棕色小狗", "bark", 4, "boof", "pant"),
-    Pet("pug", "巴哥犬", "arf", 3, "boof", "pant"),
-    Pet("dachshund", "腊肠犬", "ruff", 3, "boof", "pant"),
-    Pet("golden", "金毛", "wuf", 3, "boof", "pant"),
-    Pet("spider", "小蜘蛛", "peep", 2, "peep", "nibble"),
-    Pet("hamster", "金丝熊", "squeak", 4, "peep", "nibble"),
-    Pet("rabbit", "灰兔", "thump", 3, "thumplow", "munch"),
-    Pet("fox", "狐狸", "arf", 3, "boof", "pant"),
-    Pet("panda", "小熊猫", "wuf", 3, "boof", "pant"),
-    Pet("crab", "螃蟹", "peep", 2, "peep", "nibble"),
+    Pet("black", "黑猫", "Shorthair", .cats, "#050505", 49, "meow", 4, "mew", "purr"),
+    Pet("orange", "橘猫", "Tabby", .cats, "#B4520F", 49, "meow", 4, "mew", "purr"),
+    Pet("dog", "棕色小狗", "Brown dog", .dogs, "#93603C", 49, "bark", 4, "boof", "pant"),
+    Pet("pug", "巴哥犬", "Pug", .dogs, "#9C8260", 49, "arf", 3, "boof", "pant"),
+    Pet("dachshund", "腊肠犬", "Dachshund", .dogs, "#050505", 49, "ruff", 3, "boof", "pant"),
+    Pet("golden", "金毛", "Golden", .dogs, "#DA9A40", 49, "wuf", 3, "boof", "pant"),
+    Pet("spider", "小蜘蛛", "Spider", .spiders, "#302542", 16, "peep", 2, "peep", "nibble"),
+    Pet("hamster", "金丝熊", "Hamster", .small, "#DA9A40", 49, "squeak", 4, "peep", "nibble"),
+    Pet("rabbit", "灰兔", "Rabbit", .small, "#78828F", 49, "thump", 3, "thumplow", "munch"),
+    Pet("fox", "狐狸", "Fox", .wild, "#DB6224", 49, "arf", 3, "boof", "pant"),
+    Pet("panda", "小熊猫", "Red panda", .wild, "#AF4729", 49, "wuf", 3, "boof", "pant"),
+    Pet("crab", "螃蟹", "Crab", .wild, "#F15F41", 16, "peep", 2, "peep", "nibble"),
+    Pet("scottishFold", "苏格兰折耳猫", "Scottish Fold", .cats, "#C7AF96", 44, "meow", 4, "mew", "purr"),
+    Pet("japaneseBobtail", "日本短尾猫", "Japanese Bobtail", .cats, "#F9F1DF", 48, "meow", 4, "mew", "purr"),
+    Pet("britishShorthair", "英国短毛猫", "British Shorthair", .cats, "#8496AC", 48, "meow", 4, "mew", "purr"),
+    Pet("munchkin", "曼基康猫", "Munchkin", .cats, "#E7AD6A", 39, "meow", 4, "mew", "purr"),
+    Pet("ragdoll", "布偶猫", "Ragdoll", .cats, "#F6E6CF", 49, "meow", 4, "mew", "purr"),
+    Pet("bengal", "孟加拉豹猫", "Bengal", .cats, "#D58B45", 50, "meow", 4, "mew", "purr"),
+    Pet("sphynx", "斯芬克斯猫", "Sphynx", .cats, "#E2AA9F", 51, "meow", 4, "mew", "purr"),
+    Pet("persian", "波斯猫", "Persian", .cats, "#F9F1E7", 46, "meow", 4, "mew", "purr"),
+    Pet("jackRussell", "杰克罗素梗", "Jack Russell", .dogs, "#FCF4E2", 46, "arf", 3, "boof", "pant"),
+    Pet("borderCollie", "边境牧羊犬", "Border Collie", .dogs, "#30323D", 51, "bark", 4, "boof", "pant"),
+    Pet("spitz", "尖嘴犬", "Spitz", .dogs, "#F2C37F", 48, "wuf", 3, "boof", "pant"),
+    Pet("burgerHamster", "汉堡仓鼠", "Burger hamster", .small, "#EFB263", 35, "squeak", 4, "peep", "nibble"),
+    Pet("axolotl", "美西螈", "Axolotl", .small, "#FFACC1", 28, "peep", 2, "peep", "nibble"),
+    Pet("frog", "青蛙", "Frog", .small, "#79BF57", 30, "thump", 3, "thumplow", "nibble"),
+    Pet("duck", "小黄鸭", "Duck", .small, "#FFD14F", 44, "peep", 2, "peep", "nibble"),
+    Pet("hermitCrab", "寄居蟹", "Hermit crab", .small, "#F77A53", 25, "peep", 2, "peep", "nibble"),
+    Pet("possum", "负鼠", "Possum", .wild, "#8C8996", 41, "squeak", 4, "peep", "nibble"),
+    Pet("otter", "水獭", "Otter", .wild, "#976044", 43, "squeak", 4, "peep", "nibble"),
+    Pet("capybara", "水豚", "Capybara", .wild, "#C18B5C", 40, "squeak", 4, "peep", "munch"),
+    Pet("penguin", "企鹅", "Penguin", .wild, "#273753", 48, "peep", 2, "peep", "nibble"),
+    Pet("giantPanda", "大熊猫", "Giant panda", .wild, "#F7F3DF", 47, "wuf", 3, "boof", "munch"),
+    Pet("wolf", "灰狼", "Wolf", .wild, "#748598", 51, "ruff", 3, "boof", "pant"),
+    Pet("lion", "狮子", "Lion", .wild, "#EFAE50", 47, "ruff", 3, "boof", "purr"),
+    Pet("tiger", "老虎", "Tiger", .wild, "#F18A32", 48, "ruff", 3, "boof", "purr"),
   ]
 }
 

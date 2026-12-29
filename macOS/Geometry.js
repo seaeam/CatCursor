@@ -129,10 +129,10 @@ class FurGradient {
 }
 const petPaths = new Paths(), yarnPaths = new Paths();
 let cat, yarn, held, released, grabbed, gripTime, lastX, lastY, sampled;
-let preview, transition, displayed;
+let preview, transition, displayed, margins;
 const sin = Math.sin(CatRig.ELEVATION), cos = Math.cos(CatRig.ELEVATION);
 function reset() {
-    cat = yarn = preview = transition = displayed = null;
+    cat = yarn = preview = transition = displayed = margins = null;
     held = grabbed = sampled = false;
     lastX = lastY = undefined;
 }
@@ -172,7 +172,106 @@ function blendPreview(p,now) {
     for (const key of ['spinner','fx','eyes']) pose[key].phase = p.pose[key].phase;
     return {...p,pose,x:from.x+(p.x-from.x)*weight,y:from.y+(p.y-from.y)*weight};
 }
-function updatePet(now,dt,x,y,width,height,coat,size,action,dx,dy,pixelRatio=1,loading=false) {
+// Fit only the rendered animal. The OS hotspot, gesture history and preview
+// interpolation continue to use the original desktop coordinates.
+function fitDesktop(p,{pose,model:m},width,height,dt) {
+    const {project,DIM,animal}=CatRig;
+    const spec=CatRig.ANIMALS[animal];
+    const h=project(m.head);
+    const shell=animal==='crab' || animal==='spider';
+    const pad=[32,58,32,17];
+    function include(x,y,rx,ry=rx) {
+        pad[0]=Math.max(pad[0],rx-x);
+        pad[1]=Math.max(pad[1],ry-y);
+        pad[2]=Math.max(pad[2],rx+x);
+        pad[3]=Math.max(pad[3],ry+y);
+    }
+    function joint(v,r) {
+        const q=project(v);
+        include(q.x,q.y,r);
+    }
+    let overhead;
+    if (shell) {
+        const roll=Math.abs(Math.sin(pose.root.roll-pose.root.pitch));
+        const lift=Math.max(0,pose.root.y-6);
+        const up=Math.min(1,Math.max(pose.legFL.y,pose.legFR.y)/32);
+        include(h.x*.23,-21-lift*.65,63,33+32*roll+(animal==='crab' ? 14*up : 0));
+    } else {
+        const stocky=animal==='giantPanda' || animal==='capybara';
+        joint(m.pelvis,stocky ? 34 : 24);
+        if (animal==='hermitCrab') {
+            for (const [x,y,z,rx,ry,rz] of hermitShell) {
+                const v=m._.F.vec({x,y,z});
+                const pt={x:m.pelvis.x+v.x,y:m.pelvis.y+v.y,z:m.pelvis.z+v.z};
+                joint(pt,Math.max(rx,ry,rz)+4);
+                if (!overhead) overhead=overheadCenter(m,project,pt);
+            }
+        } else if (animal==='frog') overhead=overheadCenter(m,project);
+        if (overhead) include(overhead.x,overhead.y,4);
+        joint(m.chest,stocky ? 28 : 22);
+        const skull=Math.max(...DIM.skull)*spec.head;
+        joint(m.head,animal==='lion' ? 40 : skull+(animal==='hamster' ? 11 : 6));
+        // The canine nose and lower jaw extend well beyond the skull.
+        if ((spec.kind==='dog' || animal==='capybara') && spec.skull) {
+            for (const strand of spec.skull(pose)) for (const part of strand)
+                joint(m._.hp(part.x,part.y,part.z),Math.max(...part.r)*spec.head+4);
+        }
+        for (const ear of [m.earL,m.earR]) joint(ear.tip,stocky ? 16 : 13);
+        if (animal==='axolotl') {
+            for (const side of [-1,1]) for (let i=-1;i<=1;i++) {
+                const ear=side>0 ? pose.earL : pose.earR;
+                const {length,branch}=axolotlGill(side,ear,i,m._.hp);
+                joint(branch(length),6);
+                joint(branch(length*.67+5.2,5.6),6);
+                joint(branch(length*.67+5.2,-5.6),6);
+            }
+        }
+        for (const leg of [m.legFL,m.legFR,m.legBL,m.legBR]) {
+            joint(leg.knee,12);
+            joint(leg.foot,animal==='hermitCrab' ? 23 : 13);
+            joint(leg.toe,9);
+        }
+        for(let i=0;i<m.tail.length;i++) joint(m.tail[i],m._.tr(i)+5);
+        // Golden's 22-unit feathering continues past the final bone.
+        if (animal==='golden') joint(m.tail[m.tail.length-1],27);
+    }
+    const base=pad.slice();
+    const fx=pose.fx;
+    if (fx.impactL || fx.impactR || p.state.startsWith('paw')) {
+        for (const leg of [m.legFL,m.legFR]) include(leg.foot.x,leg.foot.z*sin,30,14);
+    }
+    if (fx.zzz) {
+        if (shell) include(h.x*.23+28,-59-Math.max(0,pose.root.y-6)*.65,17);
+        else include(h.x+28,h.y-42-(spec.sleepOffset || 0),17);
+    }
+    if (fx.stars || fx.hearts || fx.purr) include(h.x,h.y-37,46,30);
+    if (pose.spinner.alpha) {
+        if (overhead) include(overhead.x,overhead.y,12);
+        else include(h.x,h.y-31,17,15);
+    }
+    if (fx.meow || p.state==='meow') pad[1]=Math.max(pad[1],85+(spec.bubble || 0)-h.y);
+
+    // The silhouette must fit immediately. Allow extra room for the speech
+    // bubble and impact lines over several frames before they become opaque.
+    const fade=Math.exp(-dt/.14);
+    if (margins) for(let i=0;i<4;i++) {
+        const speed=dt*288/p.scale, previous=margins[i];
+        const target=Math.min(pad[i],previous+speed);
+        pad[i]=Math.max(base[i],previous-speed,target+Math.max(0,previous-target)*fade);
+    }
+    margins=pad;
+    function fit(position,span,lo,hi) {
+        const a=lo*p.scale+2, b=span-hi*p.scale-2;
+        if(a>b) return (a+b)*.5;
+        return Math.max(a,Math.min(b,position));
+    }
+    const x=fit(p.x,width,pad[0],pad[2]);
+    const y=fit(p.y,height,pad[1],pad[3]);
+    const grip=p.grip && {...p.grip,x:p.grip.x+x-p.x,y:p.grip.y+y-p.y};
+    return {...p,x,y,grip};
+}
+
+function updatePet(now,dt,x,y,width,height,coat,size,action,dx,dy,pixelRatio=1,loading=false,retreat=0) {
     if (CatRig.coat !== coat) reset();
     CatRig.coat = coat;
     CatClips.animal = CatRig.animal;
@@ -226,12 +325,18 @@ function updatePet(now,dt,x,y,width,height,coat,size,action,dx,dy,pixelRatio=1,l
     }
     if (transition) p = blendPreview(p,now);
     displayed = p;
+    if (retreat > 0) p = presencePose(p,coat,retreat);
+    let resolved;
+    if (Math.min(p.x,width-p.x,p.y,height-p.y)<165*scale) {
+        resolved=appearance.resolve(p.pose,p.state);
+        p=fitDesktop(p,resolved,width,height,dt);
+    } else margins=null;
     petPaths.pixelRatio = pixelRatio;
     petPaths.start(p.x,p.y);
     petPaths.data[3] = +(p.state==='sleep' && !yarn && !preview && !transition);
     petPaths.data[4] = +(p.state==='purr360');
     const left = 150-petPaths.data[1], top = 190-petPaths.data[2];
-    appearance.draw(petPaths,p.pose,{state:p.state,x:left+p.x,y:top+p.y,scale:p.scale,
+    appearance.draw(petPaths,p.pose,{state:p.state,resolved,retreat,x:left+p.x,y:top+p.y,scale:p.scale,
         view:[left,top,width+left,height+top]});
     yarnPaths.start(0,0);
     if (yarn) drawYarn(p,dt,now);

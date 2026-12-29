@@ -79,6 +79,8 @@ struct App {
         if (old.paused != cfg.paused || old.pet != cfg.pet) {
             held = drag = carrying = false;
             action.clear();
+            desktop.presence = {};
+            desktop.previewUntil = desktop.nextCheck = 0;
             desktop.reset();
             audio.stop();
             if (cfg.paused) {
@@ -126,8 +128,17 @@ struct App {
         item(m, 1, tr(L"设置…", L"Settings…"));
         bool offer = shared.updateAvailable;
         item(m, 2, offer ? tr(L"立即更新", L"Update now") : tr(L"检查更新…", L"Check for updates…"));
-        for (int i = 0; i < int(std::size(animals)); i++)
-            item(pets, 100 + i, cfg.name(i), i == cfg.pet);
+        // Keep pet commands separate from size 116 and action commands.
+        constexpr int firstPet = 300;
+        for (int family = 0; family < int(std::size(families)); ++family) {
+            HMENU group = CreatePopupMenu();
+            for (int i = 0; i < int(std::size(animals)); ++i)
+                if (familyOf(i) == family)
+                    item(group, firstPet + i, cfg.name(i), i == cfg.pet);
+            const auto &label = families[family];
+            AppendMenu(pets, MF_POPUP | (familyOf(cfg.pet) == family ? MF_CHECKED : 0),
+                       UINT_PTR(group), tr(label.zh, label.en));
+        }
         AppendMenu(m, MF_POPUP, UINT_PTR(pets), tr(L"宠物", L"Pets"));
         for (int i = 0; i < int(std::size(clips)); i++)
             item(states, 200 + i, cfg.zh ? clips[i].zh : englishClips[i]);
@@ -164,11 +175,13 @@ struct App {
             pause();
         else if (id == 4)
             quit = true;
-        else if (id >= 200 && id < 216)
+        else if (id >= 200 && id < 200 + int(std::size(clips))) {
             action = L"preview:" + wstring(clips[id - 200].key);
+            desktop.previewUntil = now() + clips[id - 200].duration;
+        }
         else if (id) {
-            if (id >= 100 && id < 112)
-                next.pet = id - 100;
+            if (id >= firstPet && id < firstPet + int(std::size(animals)))
+                next.pet = id - firstPet;
             if (id == 55 || id == 95 || id == 116)
                 next.size = id;
             if (id == 6)
@@ -191,12 +204,16 @@ struct App {
             return;
         auto &m = ri.data.mouse;
         auto f = m.usButtonFlags;
-        if (!f && !m.lLastX && !m.lLastY)
+        bool absolute = (m.usFlags & MOUSE_MOVE_ABSOLUTE) != 0;
+        if (!f && !absolute && !m.lLastX && !m.lLastY)
             return;
-        dirty = true;
         double t = now();
         POINT p{};
-        GetCursorPos(&p);
+        if (!GetCursorPos(&p))
+            return;
+        if (!f && absolute && p.x == latestPointer.x && p.y == latestPointer.y)
+            return;
+        dirty = true;
         latestPointer = p;
         pointerMoved = true;
         desktop.move(p, t);
@@ -365,16 +382,23 @@ struct App {
         POINT p{};
         if (!GetCursorPos(&p)) {
             missed = false;
+            held = drag = carrying = false;
+            action.clear();
+            desktop.presence = {};
+            desktop.previewUntil = desktop.nextCheck = 0;
             desktop.reset();
             cursor.set(0);
             desktop.hide();
+            desktop.sleeping = true;
+            audio.stop();
             return;
         }
         desktop.screen(p);
         int change = audio.volume.change(t);
         if (!audio.volume.audible)
             audio.stop();
-        if (change && cfg.reactVolume && !held && !drag)
+        // Changing volume while a movie is playing must not wake the pet.
+        if (change && cfg.reactVolume && !held && !drag && !desktop.presence.progress)
             action = change > 0 ? L"up" : L"down";
         if (held && !(GetAsyncKeyState(VK_LBUTTON) & 0x8000))
             held = false;
@@ -388,8 +412,32 @@ struct App {
             action = carrying ? L"drag" : L"hold";
         else if (was)
             action = L"drop";
+        bool busy = CursorDot::isBusy();
+        bool pressed = held;
+        if (desktop.fullScreen && !pressed) {
+            for (int key : {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2}) {
+                if (GetAsyncKeyState(key) & 0x8000) {
+                    pressed = true;
+                    break;
+                }
+            }
+        }
+        bool wasHidden = desktop.presence.hidden();
+        desktop.scene(cfg, p, t, pressed || drag || busy || !action.empty());
         desktop.pointer(cfg, p, carrying, cursor);
-        missed = !desktop.request(cfg, p, t, action, CursorDot::isBusy());
+        if (desktop.presence.hidden()) {
+            if (!wasHidden) {
+                desktop.reset();
+                desktop.hide();
+                audio.stop();
+            }
+            desktop.sleeping = true;
+            missed = false;
+            return;
+        }
+        if (desktop.presence.progress)
+            desktop.sleeping = false;
+        missed = !desktop.request(cfg, p, t, action, busy);
         if (missed)
             return;
         if (action == L"up" || action == L"down" || action == L"preview:meow")

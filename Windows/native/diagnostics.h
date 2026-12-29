@@ -302,6 +302,8 @@ inline void screenshots(ui::Window &v) {
         render(L"home", 0, 0);
         render(L"wild", ui::Pets, 10);
         render(L"cats", ui::Pets, 0);
+        for (auto key : {L"japaneseBobtail", L"borderCollie", L"axolotl", L"tiger"})
+            render(key, ui::Pets, petIndex(key));
         render(L"cursor", ui::Settings, 0);
         render(L"actions", ui::Settings, 0, 1);
         render(L"general", ui::Settings, 1, 2);
@@ -329,6 +331,29 @@ inline void selfTest(ui::Window &v, HINSTANCE instance) {
     require(cfg.pet == 1 && cfg.size == 95 && cfg.yarn, "legacy preferences");
     require(!cfg.captures, "legacy preferences without a capture choice must hide the pet");
     require(cfg.checkUpdates && !cfg.installUpdates, "update defaults");
+    {
+        std::stringstream oldFile("orange 95 1 1 0 1 0 1 1 1 1 0 1 1 100 65 1 0 "
+                                  "#102030 #203040 - - - - - - - - - #51F54D 0 0 1600000000");
+        Config old;
+        old.read(oldFile);
+        require(old.colors[11] == L"#51F54D" && !old.checkUpdates && old.nextUpdateCheck == 1600000000,
+                "update flags immediately after legacy colours");
+        for (auto &animal : animals) {
+            old.pet = petIndex(animal.key);
+            old.colors[old.pet] = L"#19A84C";
+            auto preset = old.preset();
+            std::stringstream file;
+            old.write(file);
+            Config restored;
+            restored.read(file);
+            require(restored.preset() == preset && restored.colors == old.colors &&
+                        !restored.checkUpdates && restored.nextUpdateCheck == old.nextUpdateCheck,
+                    "per-pet settings");
+            Config imported;
+            require(imported.importPet(v.vm, wide(preset.data(), int(preset.size()))) &&
+                        imported.preset() == preset, "per-pet import");
+        }
+    }
     cfg.installUpdates = true;
     cfg.nextUpdateCheck = 1800000000;
     cfg.colors[1] = L"#F4C084";
@@ -377,13 +402,18 @@ inline void selfTest(ui::Window &v, HINSTANCE instance) {
         int count = 0;
         for (auto &clip : clips) {
             for (bool shading : {true, false}) {
-                auto d = v.vm.frame(5, a.key, clip.key, .46, 0, shading, L"", 1, 0, 0, 0, 0, 0);
-                v.painter.paint(sprite, d, 180, 215, 1.5f);
+                ui::Shot shot{int(&a - animals), int(&clip - clips), 1, shading, L"", .46};
+                shot.draw(v.vm, v.painter, sprite);
                 int opaque = 0;
                 for (int i = 0; i < sprite.w * sprite.h; i++)
                     if (sprite.pixels[4 * i + 3] >= 220)
                         opaque++;
                 require(opaque > 300, "empty sprite");
+                auto clear = [&](int x, int y) { return sprite.pixels[4 * (y * sprite.w + x) + 3] == 0; };
+                for (int i = 0; i < sprite.w; ++i)
+                    require(clear(i, 0) && clear(i, sprite.h - 1), "cropped preview at top or bottom");
+                for (int i = 0; i < sprite.h; ++i)
+                    require(clear(0, i) && clear(sprite.w - 1, i), "cropped preview at left or right");
                 ++count;
             }
         }
@@ -505,7 +535,20 @@ inline void selfTest(ui::Window &v, HINSTANCE instance) {
     click(885, 181);
     click(771, 267);
     require(v.cfg.pet == 10, "choose panda");
-    v.wheel(500);
+    for (int family = 0; family < int(std::size(families)); ++family) {
+        v.activate(ui::Group + family);
+        v.render(0, {});
+        for (int i = 0; i < int(std::size(animals)); ++i) {
+            if (familyOf(i) != family)
+                continue;
+            auto match = std::find_if(v.hits.begin(), v.hits.end(),
+                                      [i](const auto &h) { return h.id == ui::Pet + i; });
+            require(match != v.hits.end() && match->rect.Height > 85, "pet visible in drawer");
+        }
+    }
+    click(771, 547);
+    require(v.cfg.pet == petIndex(L"tiger") && v.playing < 0, "last wild pet");
+    v.wheel(v.maxScroll);
     v.render(0, {});
     click(649, 499);
     require(v.cfg.opacity == 10, "opacity drag");
@@ -553,6 +596,10 @@ inline void selfTest(ui::Window &v, HINSTANCE instance) {
     }
     desktop.area = {-14000, -14000, -12800, -13200};
     desktop.start(v.hwnd);
+    CursorDot testCursor;
+    require(!Config{}.front, "default pet remains in front of the click marker");
+    cfg.pointer = Both; // The system cursor stays untouched throughout the test.
+    cfg.front = true;
     for (int i = 0; i < 20; i++) {
         if (i == 10) {
             desktop.dpi = 2;
@@ -560,6 +607,23 @@ inline void selfTest(ui::Window &v, HINSTANCE instance) {
             cfg.pet = 10;
         }
         POINT at{-13500 + i * 4, -13650};
+        if (i >= 14) {
+            double time = 10 + (i == 14 ? 0 : i == 15 ? 2.21 : 2.6 + (i - 16) * .2);
+            desktop.presence.step(time, i < 17, false, false);
+            desktop.pointer(cfg, at, false, testCursor);
+            if (i == 15)
+                require(desktop.markerAlpha > 0 && desktop.markerAlpha < 255, "marker fades near exit");
+            if (i == 16) {
+                require(desktop.presence.hidden() && !desktop.dot.visible, "full-screen exit");
+                desktop.reset();
+                desktop.hide();
+                continue;
+            }
+            if (i == 17)
+                require(desktop.dot.visible && desktop.markerAlpha == 255 &&
+                            desktop.lastMarker.x == at.x && desktop.lastMarker.y == at.y,
+                        "instant marker before body re-entry");
+        }
         require(desktop.request(cfg, at, i * .016,
                                 i > 1 && i < 8 ? L"drag"
                                 : i == 8       ? L"drop"
@@ -573,6 +637,34 @@ inline void selfTest(ui::Window &v, HINSTANCE instance) {
             Sleep(1);
         }
         require(desktop.present(cfg) && desktop.body.visible, "layer presentation");
+        if (i >= 14)
+            require(desktop.result.progress == desktop.presence.progress && testCursor.mode == 0,
+                    "layer progress, no system cursor changes");
+        if (i == 19) {
+            HWND obstruction = CreateWindowEx(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, L"STATIC",
+                                               L"", WS_POPUP, at.x - 1, at.y - 1, 3, 3,
+                                               nullptr, nullptr, instance, nullptr);
+            require(obstruction != nullptr, "test overlay");
+            ShowWindow(obstruction, SW_SHOWNOACTIVATE);
+            require(desktop.covered(at), "a partial overlay must not block the click hotspot");
+            HWND front = GetForegroundWindow();
+            for (bool dotFirst : {false, true}) {
+                cfg.front = dotFirst;
+                desktop.raise(cfg);
+                require(!desktop.covered(at) && GetForegroundWindow() == front,
+                        "restore group Z order without activation");
+                HWND back = dotFirst ? desktop.body.hwnd : desktop.dot.hwnd;
+                HWND top = dotFirst ? desktop.dot.hwnd : desktop.body.hwnd;
+                require(GetWindow(back, GW_HWNDPREV) == top, "internal stacking preference");
+                RECT r{};
+                GetWindowRect(desktop.body.hwnd, &r);
+                SetWindowPos(obstruction, top, r.left + 8, r.top + 8, 10, 10, SWP_NOACTIVATE);
+                require(desktop.groupCovered(cfg), "window between pet and marker");
+                desktop.raise(cfg);
+                require(!desktop.groupCovered(cfg), "all cursor layers above other apps");
+            }
+            DestroyWindow(obstruction);
+        }
         require(desktop.body.w == (i >= 10 ? 600 : 300), "DPI change");
         if (i == 7)
             require(desktop.ball.visible, "yarn layer missing");
@@ -581,7 +673,7 @@ inline void selfTest(ui::Window &v, HINSTANCE instance) {
     DestroyWindow(desktop.body.hwnd);
     DestroyWindow(desktop.dot.hwnd);
     DestroyWindow(desktop.ball.hwnd);
-    log << "Worker and off-screen desktop layers at 100% and 200% passed" << std::endl;
+    log << "Worker, full-screen exit and marker re-entry at 100% and 200% passed" << std::endl;
     DestroyWindow(v.hwnd);
     log << "Win32 window controls, slider capture, toggles, scroll and actions passed" << std::endl;
 }

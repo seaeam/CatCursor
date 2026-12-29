@@ -3,6 +3,202 @@ import ServiceManagement
 import SwiftUI
 
 extension App {
+  private func testCursorPresence() {
+    var state = CursorPresence()
+    func tick(_ time: Double, full: Bool = true, active: Bool = false) {
+      state.step(at: time, fullScreen: full, active: active, reduced: false)
+    }
+    tick(0, full: false)
+    tick(900, full: false)
+    guard state.progress == 0, state.marker == 1 else { exit(1) }
+    tick(901)
+    tick(902.999)
+    guard state.progress == 0 else { exit(1) }
+    tick(903.21)
+    guard abs(state.progress - 0.5) < 0.001 else { exit(1) }
+    let midway = state.progress
+    state.activity(at: 903.21)
+    guard state.progress == midway, state.marker == 1 else { exit(1) }
+    tick(903.25)
+    guard state.progress < midway, state.progress > 0 else { exit(1) }
+    tick(905, active: true)
+    tick(911, active: true)
+    guard state.progress == 0 else { exit(1) }
+    tick(913.5)
+    guard state.hidden, state.marker == 0 else { exit(1) }
+    tick(914, full: false)
+    guard !state.hidden, state.marker == 1 else { exit(1) }
+    tick(914.4, full: false)
+    guard state.progress == 0 else { exit(1) }
+    tick(916)
+    state.activity(at: 917.99)
+    tick(919.97)
+    guard state.progress == 0 else { exit(1) }
+    state.step(at: 920.06, fullScreen: true, active: false, reduced: true)
+    guard abs(state.progress - 0.5) < 0.001 else { exit(1) }
+    state.step(at: 920.14, fullScreen: true, active: false, reduced: true)
+    guard state.hidden else { exit(1) }
+    let display = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
+    let normal = CGRect(x: -1920, y: 26, width: 1920, height: 1000)
+    guard DesktopScene.fillsDisplay(display, display),
+      !DesktopScene.fillsDisplay(normal, display),
+      !DesktopScene.fillsDisplay(display.offsetBy(dx: 1920, dy: 0), display),
+      !DesktopScene.isFullScreen(normal, display: display, workArea: normal, native: false, safeTop: 0),
+      !DesktopScene.isFullScreen(display, display: display, workArea: display, native: false, safeTop: 0),
+      DesktopScene.isFullScreen(display, display: display, workArea: normal, native: false, safeTop: 0),
+      DesktopScene.isFullScreen(CGRect(x: -1920, y: 32, width: 1920, height: 1048),
+                                display: display, workArea: normal, native: true, safeTop: 32),
+      DesktopScene.needsNativePointer("com.apple.SecurityAgent"),
+      DesktopScene.needsNativePointer("com.apple.LocalAuthentication.UIAgent"),
+      !DesktopScene.needsNativePointer("com.apple.Safari")
+    else { exit(1) }
+    print("Fullscreen-only idle, interruption, immediate marker and secure fallback OK")
+  }
+
+  private func testScreenWindows() {
+    let display = CGRect(x: -1920, y: -100, width: 1920, height: 1080)
+    let work = display.insetBy(dx: 0, dy: 32)
+    let point = CGPoint(x: -121, y: 350)
+    typealias Window = [String: Any]
+    func window(_ rect: CGRect, name: String = "Player", level: Int = 0,
+                owner: pid_t = 123_456) -> Window {
+      [kCGWindowBounds as String: rect.dictionaryRepresentation,
+       kCGWindowOwnerName as String: name, kCGWindowOwnerPID as String: owner,
+       kCGWindowLayer as String: level, kCGWindowAlpha as String: CGFloat(1)]
+    }
+    func scene(_ windows: [Window]) -> DesktopScene {
+      DesktopScene.classify(windows, at: point, display: display, workArea: work, safeTop: 0,
+                            native: false, frontPID: 123_456, layers: [dot, panel])
+    }
+    let movie = window(display)
+    let other = window(display.offsetBy(dx: display.width, dy: 0))
+    let dialog = window(CGRect(x: -150, y: 310, width: 80, height: 100), owner: 234_567)
+    let cover = window(CGRect(x: -122, y: 349, width: 3, height: 3), level: dot.level.rawValue)
+    let bodyOnly = window(CGRect(x: -210, y: 310, width: 75, height: 75), level: panel.level.rawValue)
+    let protected = window(display, level: panel.level.rawValue + 1)
+    let secure = window(work, name: "SecurityAgent", level: 500)
+    var marker = window(display, level: dot.level.rawValue, owner: ProcessInfo.processInfo.processIdentifier)
+    marker[kCGWindowNumber as String] = dot.windowNumber
+    var body = marker
+    body[kCGWindowNumber as String] = panel.windowNumber
+    guard scene([]) == DesktopScene(), !scene([other]).fullScreen,
+      !scene([window(work)]).fullScreen, !scene([dialog, movie]).fullScreen,
+      scene([other, movie]).fullScreen, scene([cover, marker, body, movie]).needsRaise,
+      scene([marker, bodyOnly, body, movie]).needsRaise,
+      scene([body, cover, marker, movie]).needsRaise,
+      !scene([marker, body, cover, movie]).needsRaise,
+      !scene([body, marker, cover, movie]).needsRaise,
+      scene([protected, marker, movie]).nativeOnly, scene([marker, secure, movie]).nativeOnly
+    else {
+      print("Screen-specific presentation, hotspot coverage or protected prompt mismatch")
+      exit(1)
+    }
+    print("Window geometry and independent coverage of marker and pet OK")
+  }
+
+  // Verify actual WindowServer order, not just the setting or our requested order.
+  private func checkLayerOrder(markerFirst: Bool, peer: NSWindow? = nil, peerFirst: Bool = false) {
+    // A preference change queues a new pose and restarts the display link.
+    // Settle it before sampling the windows, just as for the drag tests.
+    clock?.isPaused = true
+    waitForPose()
+    let first = markerFirst ? dot : panel, second = markerFirst ? panel : dot
+    var expected = [first.windowNumber, second.windowNumber]
+    if let peer { expected.insert(peer.windowNumber, at: peerFirst ? 0 : expected.count) }
+    // An asynchronous pose completion can finish before WindowServer has
+    // presented its transparent surface. Allow that display transaction to land.
+    let deadline = now + 0.35
+    var numbers = [Int]()
+    repeat {
+      dot.displayIfNeeded()
+      panel.displayIfNeeded()
+      CATransaction.flush()
+      let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
+        as? [[String: Any]] ?? []
+      numbers = windows.compactMap { $0[kCGWindowNumber as String] as? Int }.filter(expected.contains)
+      if numbers == expected { break }
+      RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+    } while now < deadline
+    guard first.level == second.level, first.level == ball.level,
+      first.level.rawValue == DesktopScene.overlayLevel, numbers == expected
+    else {
+      print("Unexpected pet cursor order", numbers, "expected", expected,
+            "pet", panel.isVisible, panel.frame, panel.alphaValue,
+            "marker", dot.isVisible, dot.frame, dot.alphaValue)
+      exit(1)
+    }
+  }
+
+  private func testOverlayPresence() {
+    guard let frame = clockScreen?.frame else { exit(1) }
+    selfTestPoint = NSPoint(x: floor(frame.midX), y: floor(frame.midY))
+    func render(_ time: Double) {
+      drawFrame(testTime: time)
+      clock?.isPaused = true
+      waitForPose()
+    }
+    let base = now
+    render(base)
+    checkLayerOrder(markerFirst: false)
+    // A harmless nonactivating panel at the same level as our cursor lets the
+    // test verify both sides of a group raise using actual WindowServer order.
+    let peer = overlay(NSRect(x: frame.midX - 30, y: frame.midY, width: 8, height: 8))
+    peer.backgroundColor = NSColor.black.withAlphaComponent(0.01)
+    for priority in [true, false] {
+      defaults.set(priority, forKey: "inFront")
+      apply()
+      clock?.isPaused = true
+      waitForPose()
+      checkLayerOrder(markerFirst: priority)
+      peer.orderFrontRegardless()
+      peer.displayIfNeeded()
+      checkLayerOrder(markerFirst: priority, peer: peer, peerFirst: true)
+      changeScene(to: DesktopScene(needsRaise: true))
+      checkLayerOrder(markerFirst: priority, peer: peer)
+      peer.orderOut(nil)
+    }
+    print("Both marker preferences restore the entire cursor above an overlapping panel OK")
+    defaults.removeObject(forKey: "inFront")
+    render(base + 600)
+    guard panel.isVisible, dot.isVisible, dot.alphaValue == 1 else { exit(1) }
+    preferences.set("opacity", 0.6)
+    render(base + 600.1)
+    guard abs(panel.alphaValue - 0.6) < 0.001, dot.alphaValue == 1 else {
+      print("Drawing a new frame lost the user's opacity", panel.alphaValue)
+      exit(1)
+    }
+    changeScene(to: DesktopScene(fullScreen: true))
+    render(base + 601)
+    render(base + 603.21)
+    guard abs(panel.alphaValue - 0.3) < 0.001,
+      dot.alphaValue < 1, dot.alphaValue > 0.8 else { exit(1) }
+    preferences.set("opacity", 0.8)
+    guard abs(panel.alphaValue - 0.4) < 0.001 else { exit(1) }
+    render(base + 603.5)
+    guard sleeping, presence.hidden, !panel.isVisible, !ball.isVisible,
+      !dot.isVisible, !blocked, pendingPoses == 0 else { exit(1) }
+    selfTestPoint!.x += 5
+    mouseActivity()
+    guard dot.isVisible, dot.frame.midX == selfTestPoint!.x,
+      dot.alphaValue == 1, !presence.hidden, !sleeping else { exit(1) }
+    changeScene(to: DesktopScene())
+    render(now + 0.5)
+    guard abs(panel.alphaValue - 0.8) < 0.001, panel.isVisible else { exit(1) }
+    preferences.set("opacity", 1.0)
+    checkLayerOrder(markerFirst: false)
+    drawFrame()
+    changeScene(to: DesktopScene(nativeOnly: true))
+    clock?.isPaused = true
+    waitForPose()
+    guard !panel.isVisible, !dot.isVisible, !hidden, keepPointer else { exit(1) }
+    changeScene(to: DesktopScene())
+    clock?.isPaused = true
+    waitForPose()
+    guard panel.isVisible, dot.isVisible else { exit(1) }
+    selfTestPoint = nil
+    print("Native overlays: ordinary desktop, exit, first input and protected window recovery OK")
+  }
+
   private func testBusyCursor() {
     var detector = BusyCursor()
     let regular: [NSCursor] = [
@@ -42,7 +238,16 @@ extension App {
       print("Busy cursor transition failed")
       exit(1)
     }
-    let actions = status.menu?.items.flatMap { $0.submenu?.items ?? [] } ?? []
+    let subitems = status.menu?.items.flatMap { $0.submenu?.items ?? [] } ?? []
+    let animals = subitems.flatMap { $0.submenu?.items ?? [] }
+    guard animals.count == Pet.all.count, animals.filter({ $0.state == .on }).count == 1,
+      Set(animals.map(\.tag)) == Set(Pet.all.indices),
+      animals.allSatisfy({ $0.title == Pet.all[$0.tag].name(language) })
+    else {
+      print("Incomplete pet menu")
+      exit(1)
+    }
+    let actions = subitems.filter { $0.action == #selector(previewClip(_:)) }
     guard actions.count == motionClips.count - 1,
       !actions.contains(where: { ($0.representedObject as? String) == "loading" })
     else {
@@ -109,8 +314,12 @@ extension App {
   private func testCursorDot() throws {
     guard let view = dot.contentView as? CursorDot,
       view.bounds.size == NSSize(width: 16, height: 16),
-      dot.level < panel.level
-    else { exit(1) }
+      !defaults.bool(forKey: "inFront")
+    else {
+      print("Default marker must preserve the original internal stacking preference")
+      exit(1)
+    }
+    checkLayerOrder(markerFirst: false)
     for scale in [1, 2] {
       let side = 16 * scale
       let bitmap = NSBitmapImageRep(
@@ -196,10 +405,13 @@ extension App {
     guard !updates.state.busy else { exit(1) }
     print("Update menu, preferences and offline test mode OK")
     model.set("pointer", Pointer.paw.rawValue)
+    model.set("inFront", false)
+    checkLayerOrder(markerFirst: false)
     model.set("inFront", true)
+    checkLayerOrder(markerFirst: true)
     let point = NSPoint(x: 420, y: 280)
     moveDot(point)
-    guard dot.level > panel.level, dot.frame.width == 32,
+    guard dot.frame.width == 32,
       dot.frame.midX == point.x, abs(dot.frame.minY + 0.34 * dot.frame.height - point.y) <= 1
     else {
       print("Paw hotspot or level mismatch", dot.frame)
@@ -227,6 +439,23 @@ extension App {
     try JSONEncoder().encode(preset).write(to: url)
     model.load(url)
     guard model.fileError, pet.key == "panda" else { exit(1) }
+    for (index, animal) in Pet.all.enumerated() {
+      model.fileError = false
+      preset.coat = animal.key
+      preset.color = String(format: "#%06X", index + 1)
+      try JSONEncoder().encode(preset).write(to: url)
+      model.load(url)
+      guard !model.fileError, model.family == animal.family, pet.key == animal.key,
+        customColor == preset.color
+      else {
+        print("Could not load preset", animal.key)
+        exit(1)
+      }
+    }
+    for (index, animal) in Pet.all.enumerated() {
+      guard defaults.string(forKey: "color." + animal.key) == String(format: "#%06X", index + 1)
+      else { exit(1) }
+    }
     print("Language, pointer modes, paw hotspot, volume and preset round trip OK")
   }
 
@@ -262,8 +491,9 @@ extension App {
     let clips = [
       ("sit", 0.75), ("walk", 0.125), ("pawLeft", 0.23), ("spinFall", 0.66), ("sleep", 0.09),
     ]
-    for (index, pets) in [Pet.all.prefix(4), Pet.all[4..<8], Pet.all.suffix(4)].enumerated() {
-      let group = Array(pets)
+    for start in stride(from: 0, to: Pet.all.count, by: 4) {
+      let index = start / 4
+      let group = Array(Pet.all.dropFirst(start).prefix(4))
       sheet(
         "models-\(index)", columns: clips.count, rows: group.count,
         cell: CGSize(width: 300, height: 244)
@@ -385,20 +615,22 @@ extension App {
         let denominator = Double(info.loop ? info.frames : info.frames - 1)
         for frame in 0..<info.frames {
           try autoreleasepool {
+            let shot = PetFrame(
+              coat: pet.key, color: "", shading: true, clip: key, phase: Double(frame) / denominator,
+              scale: PetFrame.stageScale(for: key))
             let data = try sampler.sample(
-              coat: pet.key, clip: key, phase: Double(frame) / denominator,
-              facing: 0, shading: true, color: "", detail: 4)
+              coat: shot.coat, clip: shot.clip, phase: shot.phase,
+              facing: shot.facing, shading: shot.shading, color: shot.color, detail: 4)
             guard data.count > 5 && data.allSatisfy(\.isFinite) else {
               print("Invalid pose", pet.key, key, frame)
               exit(1)
             }
             let context = CGContext(
-              data: nil, width: 360, height: 360, bitsPerComponent: 8,
+              data: nil, width: Int(shot.size.width), height: Int(shot.size.height), bitsPerComponent: 8,
               bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-            let scale: CGFloat = key == "meow" ? 1.38 : 1.67
-            context.translateBy(x: 180, y: 96)
-            context.scaleBy(x: scale, y: -scale)
+            context.translateBy(x: shot.origin.x, y: shot.size.height - shot.origin.y)
+            context.scaleBy(x: shot.scale, y: -shot.scale)
             Drawing.render(data, in: context)
             let pixels = UnsafeBufferPointer(
               start: context.data!.assumingMemoryBound(to: UInt32.self),
@@ -408,14 +640,16 @@ extension App {
               exit(1)
             }
             let stride = context.bytesPerRow / 4
-            // Check the live preview bounds inside the padded test bitmap.
-            let top = 335 * stride
-            let bottom = 24 * stride
-            if (0..<360).contains(where: {
-              pixels[top + $0] != 0 || pixels[bottom + $0] != 0 || pixels[$0 * stride] != 0
-                || pixels[$0 * stride + 359] != 0
-            }) {
+            let last = (context.height - 1) * stride
+            let horizontal = (0..<context.width).contains {
+              pixels[$0] != 0 || pixels[last + $0] != 0
+            }
+            let vertical = (0..<context.height).contains {
+              pixels[$0 * stride] != 0 || pixels[$0 * stride + context.width - 1] != 0
+            }
+            if horizontal || vertical {
               print("Preview edge contact", pet.key, key, frame)
+              exit(1)
             }
             count += 1
           }
@@ -423,6 +657,59 @@ extension App {
       }
     }
     print(Pet.all.count, "pets,", count, "high-detail pose frames OK")
+  }
+
+  // At maximum zoom a long muzzle or a feathered tail may extend well
+  // past the last joint. Check the actual rendered silhouette in all four
+  // corners, including frames after the motion worker was put to sleep.
+  private func testFullScreenCorners() throws {
+    let motion = Motion()
+    let g = CGContext(
+      data: nil, width: 300, height: 300, bitsPerComponent: 8, bytesPerRow: 0,
+      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    let pixels = g.data!.assumingMemoryBound(to: UInt8.self)
+    g.translateBy(x: 0, y: 300)
+    g.scaleBy(x: 1, y: -1)
+    var checked = 0
+    for pet in Pet.all {
+      motion.configure(coat: pet.key, shading: true, color: "")
+      for (x, y) in [(0, 0), (1023, 0), (0, 767), (1023, 767)] {
+        motion.reset()
+        var state = CursorPresence()
+        for i in 0...30 {
+          let time = Double(i) / 10
+          state.step(at: time, fullScreen: i < 26, active: false, reduced: false)
+          if state.hidden {
+            motion.reset()
+            continue
+          }
+          let (d, _) = try motion.next([
+            time * 1000, 0.1, x, y, 1024, 768, pet.key, 1.16, "", 0, 0, 2, false, state.progress,
+          ])
+          if i > 0 && i < 20 { continue }
+          guard d.count > 5, d.allSatisfy(\.isFinite) else { exit(1) }
+          g.clear(CGRect(x: 0, y: 0, width: 300, height: 300))
+          Drawing.render(d, in: g)
+          g.flush()
+          let left = 150 - Int(d[1]), top = 190 - Int(d[2])
+          var ink = 0
+          for row in 0..<300 {
+            let line = pixels + row * g.bytesPerRow
+            for col in 0..<300 where line[col * 4 + 3] > 128 {
+              ink += 1
+              if col < left || col >= left + 1024 || row < top || row >= top + 768 {
+                print("Clipped full-screen gesture", pet.key, x, y, i, col, row)
+                exit(1)
+              }
+            }
+          }
+          guard ink > 100 else { exit(1) }
+          checked += 1
+        }
+      }
+    }
+    print(checked, "maximum-size full-screen corner frames OK")
   }
 
   private func testPreferences() {
@@ -492,6 +779,10 @@ extension App {
         snapshot(language + "-cats", drawer: .pets)
         select("panda")
         snapshot(language + "-wild", drawer: .pets)
+        for key in ["japaneseBobtail", "borderCollie", "axolotl", "tiger"] {
+          select(key)
+          snapshot(language + "-" + key, drawer: .pets)
+        }
         select("black", .paw)
         snapshot(language + "-cursor", drawer: .settings)
         snapshot(language + "-actions", drawer: .settings, tab: .actions)
@@ -706,7 +997,10 @@ extension App {
       testControls()
       return
     }
+    testCursorPresence()
+    testScreenWindows()
     testTracking()
+    testOverlayPresence()
     testGaze()
     testEmptyClip()
     testPreferences()
@@ -714,6 +1008,11 @@ extension App {
       quit()
       return
     }
+    // Never sample the user's live mouse or buttons between settings changes.
+    // A physical drag can replace the marker with yarn during an order check.
+    guard let frame = clockScreen?.frame else { exit(1) }
+    let center = NSPoint(x: floor(frame.midX), y: floor(frame.midY))
+    selfTestPoint = center
     var t = 0.0
     do {
       try testSettingsChanges()
@@ -723,7 +1022,10 @@ extension App {
       testBusyCursor()
       let motion = Motion()
       try testClips(motion)
-      if args.contains("--all-poses") { try testAllPoses() }
+      if args.contains("--all-poses") {
+        try testFullScreenCorners()
+        try testAllPoses()
+      }
       for pet in Pet.all {
         motion.reset()
         var didSleep = false
@@ -750,10 +1052,6 @@ extension App {
       print(error)
       exit(1)
     }
-    // Keep real mouse movement and button presses out of the idle timer test.
-    guard let frame = clockScreen?.frame else { exit(1) }
-    let center = NSPoint(x: floor(frame.midX), y: floor(frame.midY))
-    selfTestPoint = center
     resetMotion()
     drawFrame()
     if pointer != .system {

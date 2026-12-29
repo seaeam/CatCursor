@@ -6,7 +6,8 @@ const vm = require('node:vm');
 
 // Run the shipped rig and path encoder, including their actual timing and gesture thresholds.
 const world = vm.createContext({});
-for (const file of ['macOS/animals.js','Resources/yarn.js','macOS/Geometry.js','macOS/Appearance.js']) {
+for (const file of ['macOS/animals.js','Resources/yarn.js','macOS/Geometry.js',
+                    'macOS/PetPatterns.js','macOS/PetModels.js','macOS/PetPresence.js','macOS/Appearance.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname,'..',file),'utf8'),world,{filename:file});
 }
 const inspect = vm.runInContext('() => ({state:cat.state,preview:preview?.name,yarn:!!yarn})',world);
@@ -140,6 +141,34 @@ test('10 Hz sleep keeps the 20 Hz motion clock and Z phase',()=>{
     assert.deepEqual(paths(10),paths(20));
 });
 
+test('at desktop corners the animal stays on screen and the true pointer stays at the corner',t=>{
+    const draw=world.CatRig.draw;
+    const controller=vm.runInContext('() => displayed',world);
+    let placed;
+    world.CatRig.draw=(ctx,pose,opts)=>{
+        const x=ctx.data[1]-150+opts.x, y=ctx.data[2]-190+opts.y;
+        placed={pose,x,y,scale:opts.scale};
+        assert.ok(Math.abs(opts.view[0]-opts.x+x)<1e-8);
+        assert.ok(Math.abs(opts.view[1]-opts.y+y)<1e-8);
+    };
+    t.after(()=>{ world.CatRig.draw=draw; });
+    for (const key of Object.keys(world.CatRig.COATS)) {
+        for (const scale of [.55,1.16]) for (const x of [0,1023]) for(const y of [0,767]) {
+            world.reset();
+            placed=null;
+            const data=world.updatePet(0,1/60,x,y,1024,768,key,scale,'',0,0,2);
+            const {hotspot}=controller();
+            assert.deepEqual([hotspot.x,hotspot.y],[x,y]);
+            if (key==='spider' || key==='crab') {
+                assert.ok(data[1]>25 && data[1]<999 && data[2]>25 && data[2]<767,key);
+                continue;
+            }
+            for(const [a,b] of joints(placed))
+                assert.ok(a>0 && a<1024 && b>0 && b<768,key+' corner '+[x,y]+' joint '+[a,b]);
+        }
+    }
+});
+
 // Compare the projected joints at the actual draw boundary, including the fraction
 // of a point carried inside the rounded native window origin.
 function joints({pose,x,y,scale}) {
@@ -156,6 +185,8 @@ function trajectory(t) {
     return [400+76*slow+450*dash-360*turn,400+18*dash-45*turn];
 }
 test('coalesced samples preserve the rig’s tail and paws through acceleration, reversal and rest',t=>{
+    world.CatRig.coat='black';
+    world.CatClips.animal=world.CatRig.animal;
     const draw=world.CatRig.draw;
     t.after(()=>{ world.CatRig.draw=draw; });
     let rendered;
@@ -239,7 +270,7 @@ test('trackpad events accumulate between frames without advancing the animation 
 test('all settings thumbnails draw from a cold start, including the call bubble', () => {
     for (const key of Object.keys(world.CatRig.COATS)) {
         const preview = vm.createContext({});
-        for (const file of ['animals', 'Geometry', 'Appearance']) {
+        for (const file of ['animals', 'Geometry', 'PetPatterns', 'PetModels', 'PetPresence', 'Appearance']) {
             vm.runInContext(fs.readFileSync(path.join(__dirname, '../macOS', file + '.js'), 'utf8'), preview);
         }
         for (const clip of ['meow', ...Object.keys(clips)]) {
@@ -301,6 +332,253 @@ test('every pet turns through eight headings with flat, lit and custom coats', (
     }
 });
 
+test('the new silhouettes have independent proportions and an unbroken controller pose',()=>{
+    const pets = [...fs.readFileSync(path.join(__dirname,'../macOS/Volume.swift'),'utf8')
+        .matchAll(/Pet\("(\w+)"/g)].map(m=>m[1]).slice(12);
+    const shape = key=>{
+        const {CatRig:rig,CatClips:lib} = world;
+        assert.ok(Object.hasOwn(rig.COATS,key),key);
+        rig.coat = key;
+        lib.animal = rig.animal;
+        return clip=>{
+            const p = lib.clips[clip].pose(.125,0);
+            const initial = JSON.stringify(p);
+            const model = rig.solve(p);
+            assert.equal(JSON.stringify(p),initial,key+' must not mutate a transition source');
+            return model;
+        };
+    };
+    const dimensions = new Set();
+    for(const key of pets) {
+        const m = shape(key)('walk');
+        const signature = [m.head.y, m.head.z, m.earL.tip.x, m.earL.tip.y,
+            m.legFL.foot.y, m.tail.at(-1).z, ...world.CatRig.DIM.skull].map(Math.round).join(',');
+        assert.ok(!dimensions.has(signature), key+' has a duplicate silhouette');
+        dimensions.add(signature);
+    }
+    const length = m=>m.tail.slice(1).reduce((sum,p,i)=>sum+
+        Math.hypot(p.x-m.tail[i].x,p.y-m.tail[i].y,p.z-m.tail[i].z),0);
+    assert.ok(length(shape('japaneseBobtail')('idle'))<20);
+    assert.ok(length(shape('possum')('idle'))>50);
+    assert.ok(shape('munchkin')('walk').chest.y<shape('bengal')('walk').chest.y-6);
+    assert.ok(shape('scottishFold')('sit').earL.tip.y<shape('sphynx')('sit').earL.tip.y-12);
+});
+
+test('birds alternate the two feet, frogs spring from both hind feet and eyes clear the shell',()=>{
+    const rig=world.CatRig, lib=world.CatClips;
+    function cycle(key,name) {
+        rig.coat=key;
+        assert.equal(rig.coat,key);
+        lib.animal=rig.animal;
+        return Array.from({length:32},(_,i)=>lib.clips[name].pose(i/32,0));
+    }
+    for(const key of ['penguin','duck']){
+        const steps=cycle(key,'walk');
+        assert.ok(steps.some(p=>p.legBL.y>4 && p.legBR.y===0));
+        assert.ok(steps.some(p=>p.legBR.y>4 && p.legBL.y===0));
+        assert.ok(steps.every(p=>Math.min(p.legBL.y,p.legBR.y)<.01));
+    }
+    const hops=cycle('frog','run');
+    assert.ok(hops.some(p=>p.root.y>10) && hops.some(p=>p.root.y===0));
+    assert.ok(hops.every(p=>p.legBL.y===p.legBR.y));
+    const idle=cycle('hermitCrab','idle');
+    for (const p of idle){
+        const m=rig.solve(p);
+        assert.ok(m.earL.tip.y>m.head.y+10 && m.earR.tip.y>m.head.y+10);
+    }
+    const scuttle=cycle('hermitCrab','walk');
+    assert.ok(scuttle.every(p=>p.legFL.x>22 && p.legFR.x< -22),'pincers stay outside the cheeks');
+    assert.ok(scuttle.some(p=>p.legFL.y-p.legFR.y>3),'pincers move in counterphase');
+    for(const key of ['duck','penguin','hermitCrab','frog','axolotl','burgerHamster']){
+        const maxRaise={hermitCrab:31,frog:38,axolotl:32,burgerHamster:41,duck:47,penguin:51};
+        for(const side of ['Left','Right']) {
+            const paw=cycle(key,'paw'+side).map(p=>p['legF'+side[0]]);
+            const hit=paw[13];
+            assert.ok(Math.max(...paw.map(q=>q.y))<=maxRaise[key],key+' overextended '+side);
+            assert.ok(hit.z>37 && hit.y<6,key+' '+side+' does not reach the pointer');
+        }
+    }
+});
+
+test('otters and axolotls trail their tails low during swats and stretches',()=>{
+    const rig=world.CatRig, lib=world.CatClips;
+    for (const key of ['axolotl','otter']) {
+        rig.coat=key;
+        lib.animal=rig.animal;
+        for(const name of ['walk','run','pawLeft','pawRight','pawBoth','stretch','wake']) {
+            for (let i=0;i<=32;i++) {
+                const pose=lib.clips[name].pose(i/32,-Math.PI*.5);
+                pose.root.yaw-=Math.PI*.5;
+                const m=rig.solve(pose);
+                const tip=m.tail.at(-1);
+                assert.ok(tip.y<=m.pelvis.y+3,key+' '+name+' lifted tail at '+i);
+                assert.ok(tip.y>=m.root.y+1,key+' '+name+' tail passed through floor at '+i);
+            }
+        }
+    }
+});
+
+test('a long tail leaves the front of a resting head clear of an extra ear',()=>{
+    const rig=world.CatRig, lib=world.CatClips;
+    for (const key of ['scottishFold','britishShorthair','munchkin','bengal','sphynx','persian',
+                       'ragdoll','wolf','borderCollie','tiger','lion','possum','otter']) {
+        rig.coat=key;
+        lib.animal=rig.animal;
+        for(let i=0;i<24;i++) {
+            const m=rig.solve(lib.clips.idle.pose(i/24,0)), head=rig.project(m.head);
+            for(const joint of m.tail) {
+                const pt=rig.project(joint);
+                assert.ok(Math.abs(pt.x-head.x)>33 || pt.y>=head.y-16,key+' phase '+i);
+            }
+        }
+    }
+});
+
+test('the busy ring above raised eyes retains all eight spokes while turning',()=>{
+    const paths=vm.runInContext('samplePaths',world);
+    const ellipse=paths.ellipse;
+    let spokes;
+    paths.ellipse=function(...args) {
+        if(this.fillStyle==='#493943') spokes.push(args.slice(0,2));
+        return ellipse.apply(this,args);
+    };
+    try {
+        for(const key of ['frog','hermitCrab']) for(let i=0;i<16;i++) {
+            spokes=[];
+            world.samplePet(key,'loading',.35,0,true,'',2,1,i*Math.PI/8);
+            assert.equal(spokes.length,8,key+' heading '+i);
+            assert.ok(spokes.every(([x,y])=>Number.isFinite(x+y) && y< -25),key);
+            spokes=[];
+            world.samplePet(key,'idle',.35,0,true,'',2,1,i*Math.PI/8);
+            assert.equal(spokes.length,0,'ring persisted after loading');
+        }
+    } finally { delete paths.ellipse; }
+});
+
+test('the penguin belly wraps around the side without painting through its back',()=>{
+    const paths=vm.runInContext('samplePaths',world);
+    const original=paths.fill;
+    const areas=[];
+    let points;
+    paths.beginPath=function() {
+        points=[];
+        return Object.getPrototypeOf(paths).beginPath.call(this);
+    };
+    for(const method of ['moveTo','lineTo']) {
+        paths[method]=function(x,y) {
+            points.push([x,y]);
+            return Object.getPrototypeOf(paths)[method].call(this,x,y);
+        };
+    }
+    paths.fill=function(...args) {
+        if (this.fillStyle==='#FFF9EB' && points.length) {
+            const area=points.reduce((sum,[x,y],i)=>{
+                const [u,v]=points[(i+1)%points.length];
+                return sum+x*v-y*u;
+            },0);
+            areas.push(Math.abs(area)/2);
+        }
+        return original.apply(this,args);
+    };
+    try {
+        let previous;
+        for (let i=0;i<=24;i++) {
+            areas.length=0;
+            world.samplePet('penguin','idle',.2,0,false,'',2,1,i*Math.PI/24);
+            const area=Math.max(0,...areas);
+            if(i===0) assert.ok(area>950,'white bib missing from chest');
+            if(i>=16) assert.ok(area<260,'bib visible from behind at '+i+' area='+area);
+            if(previous!==undefined) assert.ok(Math.abs(area-previous)<250,'colour pop at '+i);
+            previous=area;
+        }
+    } finally {
+        for(const method of ['beginPath','moveTo','lineTo','fill']) delete paths[method];
+    }
+});
+
+test('half-closed eyelids retain their pupil fill through taps, blinks and smiles',()=>{
+    const appearance=vm.runInContext('appearance',world);
+    const ctx=vm.runInContext('new Paths()',world);
+    const fill=ctx.fill;
+    let pupils=0, ink;
+    ctx.fill=function(...args) {
+        if (this.fillStyle===ink) pupils++;
+        return fill.apply(this,args);
+    };
+    for(const key of ['orange','black','golden','ragdoll','bengal','sphynx','otter','tiger']) {
+        appearance.configure(key,true,'');
+        world.CatRig.coat=key;
+        world.CatClips.animal=world.CatRig.animal;
+        ink=world.CatRig.COATS[key].pupil;
+        for (const [open,happy] of [[1,0],[.41,0],[.26,0],[.13,0],[0,0],[1,.6],[.65,.8],[1,1]]) {
+            const pose=world.CatClips.clips.idle.pose(.08,0);
+            pose.root.yaw=pose.head.yaw=0;
+            Object.assign(pose.eyes,{open,happy,dizzy:0});
+            pupils=0;
+            ctx.start(0,0);
+            appearance.draw(ctx,pose,{state:'idle',scale:1});
+            assert.equal(pupils,open>0 && happy<1 ? 2 : 0,key+' open='+open+' happy='+happy);
+        }
+    }
+});
+
+test('catchlights fade continuously during closing blinks and smiles',()=>{
+    const appearance=vm.runInContext('appearance',world);
+    const ctx=vm.runInContext('new Paths()',world);
+    const ellipse=ctx.ellipse;
+    let shine;
+    ctx.ellipse=function(x,y,w,h,...args) {
+        if (this.fillStyle==='#FFFFFF' && w===.96 && h===1.36) shine.push(this.globalAlpha);
+        return ellipse.call(this,x,y,w,h,...args);
+    };
+    for(const key of ['orange','ragdoll','tiger']) {
+        appearance.configure(key,true,'');
+        world.CatRig.coat=key;
+        world.CatClips.animal=world.CatRig.animal;
+        for(const expression of ['blink','smile']) {
+            const pose=world.CatClips.clips.idle.pose(.08,0);
+            pose.root.yaw=pose.head.yaw=0;
+            let last=1;
+            for(let i=0;i<=16;i++) {
+                const fraction=i/16;
+                pose.eyes.open=expression==='blink' ? 1-fraction : 1;
+                pose.eyes.happy=expression==='smile' ? fraction : 0;
+                shine=[];
+                ctx.start(0,0);
+                appearance.draw(ctx,pose,{state:'idle',scale:1});
+                const level=Math.max(0,...shine);
+                assert.ok(last>=level && last-level<.21,key+' '+expression+' step '+i);
+                last=level;
+            }
+            assert.equal(last,0);
+        }
+    }
+});
+
+test('tracking the pointer preserves both iris colours on pets with different eyes',()=>{
+    const paths=vm.runInContext('samplePaths',world);
+    const fill=paths.fill;
+    const colours=[];
+    paths.fill=function(...args) {
+        colours.push(this.fillStyle);
+        return fill.apply(this,args);
+    };
+    try {
+        for(const key of ['japaneseBobtail','persian','borderCollie']) {
+            const coat=world.CatRig.COATS[key];
+            for(const x of [-.7,0,.7]) {
+                colours.length=0;
+                world.samplePet(key,'sit',.75,0,true,'',4,1,-Math.PI/4,false,x,.25,0,0,true);
+                for(const iris of [coat.eyeL||coat.eye,coat.eyeR||coat.eye]) {
+                    assert.ok(colours.includes(iris),key+' lost '+iris+' during gaze');
+                }
+            }
+        }
+    } finally {
+        delete paths.fill;
+    }
+});
+
 test('the seated preview follows the pointer independently of head rotation and thumbnails',()=>{
     const view=(key,x,y,yaw,pitch,clip='sit',transition=1)=>{
         const data=world.samplePet(key,clip,.75,0,true,'',4,transition,-Math.PI/4,false,
@@ -309,7 +587,7 @@ test('the seated preview follows the pointer independently of head rotation and 
         assert.ok(frame.length>5 && frame.every(Number.isFinite),key);
         return frame;
     };
-    for(const key of ['black','orange','fox','panda']){
+    for(const key of ['black','orange','fox','panda',...Object.keys(world.CatRig.COATS).slice(12)]){
         const neutral=()=> {
             const data=world.samplePet(key,'sit',.75,0,true,'',4);
             return data.slice(0,data[0]);
@@ -344,7 +622,7 @@ test('profile gait keeps the near eye visible and a fall draws both spirals from
     }
     try {
         const pets = Object.keys(world.CatRig.COATS);
-        assert.equal(pets.length, 12);
+        assert.equal(pets.length, 36);
         for (const pet of pets) for (const lit of [false,true]) {
             for (let bearing=0; bearing<8; ++bearing) {
                 spirals = 0;
@@ -391,4 +669,86 @@ test('spider and crab turn as a pair of eyes, retaining both eye backs when faci
     } finally {
         delete paths.ellipse;
     }
+});
+
+test('full-screen gestures articulate all 36 pets and can reverse without changing the live pose',()=>{
+    const gesture = vm.runInContext('presencePose',world);
+    const signatures = new Set();
+    for (const key of Object.keys(world.CatRig.COATS)) {
+        world.reset();
+        frame(0,{coat:key});
+        const source = vm.runInContext('displayed',world);
+        const before = JSON.stringify(source);
+        const sample = t=>gesture(source,key,t);
+        assert.equal(sample(0),source,key);
+        const mid = JSON.stringify(sample(.44));
+        let previous=source;
+        for (let i=1;i<=40;i++) {
+            const current = sample(i/40);
+            const {root,head,shadow}=current.pose;
+            assert.ok(current.scale>=source.scale*.6 && current.scale<=source.scale*1.08,key);
+            assert.ok(Math.abs(root.y-previous.pose.root.y)<6,key+' vertical jump');
+            assert.ok(Math.abs(head.y-previous.pose.head.y)<5,key+' head jump');
+            assert.ok(Math.abs(root.roll-previous.pose.root.roll)<.17,key+' roll');
+            assert.ok(shadow.alpha>=0 && shadow.alpha<=1,key);
+            for (const joint of Object.values(current.pose)) {
+                for (const value of Object.values(joint)) assert.ok(Number.isFinite(value),key);
+            }
+            previous=current;
+        }
+        assert.equal(JSON.stringify(sample(.44)),mid,key+' interruption');
+        assert.equal(JSON.stringify(source),before,key+' controller mutation');
+        const neutral = {...source,pose:world.CatPose.rest(),scale:1};
+        const pose = gesture(neutral,key,.44).pose;
+        assert.notDeepEqual(pose.head,neutral.pose.head,key);
+        signatures.add(JSON.stringify(pose));
+    }
+    assert.equal(signatures.size,36,'each animal has its own joint motion');
+});
+
+test('retreat changes geometry without leaving residual offsets, effects or sleep flags',()=>{
+    for (const key of Object.keys(world.CatRig.COATS)) {
+        function run(active) {
+            world.reset();
+            return [0,.34,.67,.95,.32,0].map((u,i)=>{
+                const p=world.updatePet(i*20,.02,400,400,1200,800,key,1.16,'',0,0,2,false,active?u:0);
+                const result=p.slice(0,p[0]);
+                assert.ok(result.every(Number.isFinite),key+' invalid position');
+                return result;
+            });
+        }
+        const control=run(false), animated=run(true);
+        for (const i of [0,5]) assert.deepEqual(animated[i],control[i],key+' visible');
+        for (const i of [1,2,3,4]) assert.notDeepEqual(animated[i],control[i],key+' retreat');
+    }
+});
+
+test('long muzzles and tail plumes stay inside the screen without jumping when effects appear',t=>{
+    const draw = world.CatRig.draw;
+    t.after(()=>{world.CatRig.draw=draw;});
+    world.CatRig.draw = ()=>{};
+    const controller=vm.runInContext('() => displayed',world);
+    for(const key of ['black','dachshund','golden','axolotl','frog','hermitCrab']) {
+        world.reset();
+        let last;
+        for (let i=0;i<110;i++) {
+            const action=({9:'left',29:'both',55:'up'})[i]||'';
+            const data=world.updatePet(i*1000/30,1/30,0,0,1024,768,key,1.16,action,0,0,2,i>98);
+            if (!i && key==='dachshund') {
+                const {pose,scale}=controller();
+                const model=world.CatRig.solve(pose);
+                assert.ok(data[1]+scale*(model._.hp(0,-4.4,42.4).x-4)>0,'nose tip');
+            }
+            if (last) {
+                const offset=Math.max(Math.abs(data[1]-last[0]),Math.abs(data[2]-last[1]));
+                assert.ok(offset<=15,key+' '+i+' moves '+offset);
+            }
+            last=[data[1],data[2]];
+        }
+    }
+    world.reset();
+    const data=world.updatePet(0,1/30,1023,0,1024,768,'golden',1.16,'',0,0,2);
+    const {pose,scale}=controller();
+    const plume=world.CatRig.solve(pose).tail.at(-1);
+    assert.ok(data[1]+scale*(plume.x+20)<1024,'tail plume');
 });

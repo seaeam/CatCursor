@@ -106,7 +106,9 @@ struct Preferences: View {
     case .cats: return l("你的光标是一只猫", "Your pointer is a cat")
     case .dogs: return l("你的光标是一只狗", "Your pointer is a dog")
     default:
-      return l("你的光标是\(model.pet.title)", "Your pointer is a \(model.pet.name(l).lowercased())")
+      let name = model.pet.english.lowercased()
+      let article = name.first.map { "aeiou".contains($0) } == true ? "an" : "a"
+      return l("你的光标是\(model.pet.title)", "Your pointer is \(article) \(name)")
     }
   }
   private var instructions: String {
@@ -132,6 +134,7 @@ struct Preferences: View {
         VStack(alignment: .leading, spacing: 0) {
           Text(l("\(model.pet.title)光标", "\(model.pet.name(l)) cursor")).font(
             .pet(16.5, bold: true))
+            .lineLimit(1).minimumScaleFactor(0.86)
           Text(
             model.app.paused
               ? l("已暂停，使用系统指针", "Off, using your pointer")
@@ -210,8 +213,7 @@ struct PetPicture: View {
   var body: some View {
     let (phase, factor, y) = pose
     let color = model.defaults.string(forKey: "color." + pet.key) ?? ""
-    let low = pet.key == "spider" || pet.key == "crab"
-    let offset = avatar ? (low ? 16.0 : 49.0) : y
+    let offset = avatar ? pet.avatarY : y
     let shot = PetFrame(
       coat: pet.key, color: color, shading: model.shading,
       clip: clip, phase: phase, scale: scale * factor, pixels: max(3, Int(ceil(pixelScale))))
@@ -243,7 +245,7 @@ private struct Stage: View {
           PetFrame(
             coat: model.pet.key, color: model.color, shading: model.shading,
             clip: action.name, phase: 0,
-            scale: action.name == "meow" ? 1.38 : 1.67,
+            scale: PetFrame.stageScale(for: action.name),
             facing: facing, pixels: pixels)
         } ?? .seated(model, facing: facing, pixels: pixels)
       Group {

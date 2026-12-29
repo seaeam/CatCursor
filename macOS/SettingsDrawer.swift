@@ -267,22 +267,36 @@ struct SettingsDrawer: View {
   }
 
   @ViewBuilder private var pets: some View {
-    LazyVGrid(columns: Array(repeating: GridItem(.fixed(77), spacing: 22), count: 3), spacing: 14) {
-      ForEach(Pet.all.filter { $0.family == model.family }, id: \.key) { animal in
+    let choices = Pet.all.filter { $0.family == model.family }
+    // Fit a fourth row at the same picture scale, leaving the colour and
+    // preset controls in the scrollable area below the animals.
+    let compact = choices.count > 9
+    LazyVGrid(
+      columns: Array(repeating: GridItem(.fixed(77), spacing: 22), count: 3),
+      spacing: compact ? 4 : 12
+    ) {
+      ForEach(choices, id: \.key) { animal in
         let selected = animal.key == pet.key
+        let name = animal.name(l)
+        let longName = name.count > 12
         Button {
           model.set("coat", animal.key)
         } label: {
-          VStack(spacing: 8) {
+          VStack(spacing: compact ? 1 : 7) {
             ZStack(alignment: .bottom) {
-              Ellipse().fill(selected ? Palette.gold : Palette.gray).frame(width: 77, height: 29)
+              Ellipse().fill(selected ? Palette.gold : Palette.gray)
+                .frame(width: 77, height: compact ? 23 : 29)
               PetPicture(model: model, pet: animal, scale: 0.57)
-                .frame(width: 100, height: 78).offset(y: selected ? -7 : -4)
-            }.frame(width: 77, height: 82)
-            Text(animal.name(l)).lineLimit(1).minimumScaleFactor(0.84)
-              .font(.pet(12.5, bold: selected))
+                .frame(width: 100, height: compact ? 58 : 78).offset(y: selected ? -7 : -4)
+            }.frame(width: 77, height: compact ? 64 : 82)
+            Text(longName ? name.replacingOccurrences(of: " ", with: "\n") : name)
+              .font(.pet(longName ? 11.8 : 12.5, bold: selected)).multilineTextAlignment(.center)
+              .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+              .frame(width: 92, height: compact ? 31 : 29, alignment: .top)
           }
+          .contentShape(Rectangle())
         }.animation(reduced ? nil : PetMotion.snap, value: selected)
+          .accessibilityLabel(name)
           .accessibilityAddTraits(selected ? .isSelected : [])
       }
     }.padding(.bottom, 10)

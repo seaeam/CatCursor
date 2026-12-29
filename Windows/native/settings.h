@@ -266,9 +266,13 @@ struct SettingsView : Controls {
     }
     void welcome() {
         int kind = familyOf(cfg.pet);
+        wstring name = cfg.name(cfg.pet);
+        if (!cfg.zh)
+            name[0] = towlower(name[0]);
         wstring title = kind == 0   ? tr(L"你的光标是一只猫", L"Your pointer is a cat")
                         : kind == 1 ? tr(L"你的光标是一只狗", L"Your pointer is a dog")
-                                    : wstring(tr(L"你的光标是", L"Your pointer is a ")) + cfg.name(cfg.pet);
+                                    : wstring(tr(L"你的光标是", wcschr(L"aeiou", name[0])
+                                          ? L"Your pointer is an " : L"Your pointer is a ")) + name;
         label(cfg.paused ? tr(L"宠物光标已暂停", L"Your pet is paused") : title, 30, 104, 356, 28, true);
         wstring tip = cfg.pointer == Paw
                           ? tr(L"爪印中心就是点击位置。", L"The paw marks the exact spot you click. ")
@@ -442,19 +446,31 @@ struct SettingsView : Controls {
         maxScroll = 117 + dy;
     }
     void petsPage() {
+        const auto count = std::count_if(std::begin(animals), std::end(animals),
+                                         [this](const auto &pet) { return pet.family == family; });
+        const bool compact = count > 9;
+        const float step = compact ? 99.f : 120.f;
         int n = 0;
-        for (int i = 0; i < 12; i++)
+        for (int i = 0; i < int(std::size(animals)); i++)
             if (familyOf(i) == family) {
-                float x = 671.5f + 98.8f * (n % 3), y = 256.f + 120 * (n / 3);
+                float x = 671.5f + 98.8f * (n % 3), y = (compact ? 247.f : 256.f) + step * (n / 3);
                 bool chosen = i == cfg.pet;
-                hit(Pet + i, {x - 39, y - 37, 78, 114});
+                hit(Pet + i, {x - 45, y - (compact ? 34.f : 37.f), 90, step - 1});
                 float lift = spring(Pet + i, chosen ? 1.f : 0.f);
-                oval(x, y + 27, 77, 29, mix(gray, gold, std::clamp(lift, 0.f, 1.f)));
+                oval(x, y + (compact ? 22 : 27), 77, compact ? 23 : 29,
+                     mix(gray, gold, std::clamp(lift, 0.f, 1.f)));
                 picture(i, 3, x + 4, y + 2 - 3 * lift, .57f);
-                label(cfg.name(i), x - 46, y + 61, 92, 12.6f, chosen, black, true);
+                const wstring name = cfg.name(i);
+                const auto space = name.find(L' ');
+                float textY = y + (compact ? 44 : 56);
+                if (name.size() > 12 && space != wstring::npos) {
+                    label(name.substr(0, space), x - 46, textY, 92, 12.6f, chosen, black, true);
+                    label(name.substr(space + 1), x - 46, textY + 14, 92, 12.6f, chosen, black, true);
+                } else
+                    label(name, x - 46, textY, 92, 12.6f, chosen, black, true);
                 ++n;
             }
-        float d = n > 3 ? 120.f : 0.f;
+        float d = step * ((n - 1) / 3) - (compact ? 21 : 0);
         box({633, 348 + d, 275, 59}, 20, gray);
         label(tr(L"拖入 .catcursor 文件", L"Drop a .catcursor file here"), 649, 378 + d, 169, 13.6f);
         pill(Import, {823, 359 + d, 73, 36}, tr(L"添加文件", L"Add file"), 13);
@@ -466,7 +482,7 @@ struct SettingsView : Controls {
         hit(Original, {633, 554 + d, 133, 43});
         hit(Custom, {774, 554 + d, 134, 43});
         box({spring(Original, orig ? 633.f : 774.f), 554 + d, 133, 43}, 22, gold);
-        oval(655, 575 + d, 28, 28, inks[cfg.pet]);
+        oval(655, 575 + d, 28, 28, animals[cfg.pet].ink);
         label(cfg.pet == 0    ? tr(L"黑色", L"Black")
               : cfg.pet == 10 ? tr(L"红色", L"Red")
                               : tr(L"原色", L"Original"),
@@ -514,10 +530,12 @@ struct SettingsView : Controls {
         if (id == Settings)
             segment(Tab, tab, {633, 159, 275, 43},
                     {tr(L"指针", L"Cursor"), tr(L"动作", L"Actions"), tr(L"通用", L"General")});
-        if (id == Pets)
-            segment(Group, family, {633, 159, 275, 43},
-                    {tr(L"猫咪", L"Cats"), tr(L"狗狗", L"Dogs"), tr(L"蜘蛛", L"Spiders"),
-                     tr(L"小宠", L"Small pets"), tr(L"野生", L"Wild")});
+        if (id == Pets) {
+            std::vector<const wchar_t *> names;
+            for (const auto &label : families)
+                names.push_back(tr(label.zh, label.en));
+            segment(Group, family, {633, 159, 275, 43}, names);
+        }
         auto state = g->Save();
         clipTop = id == States ? 159.f : 211.f;
         GraphicsPath p;
@@ -623,10 +641,10 @@ struct SettingsView : Controls {
             double w = std::clamp(std::min(elapsed, total - elapsed) / std::min(.14, total * .18), 0., 1.);
             weight = w * w * (3 - 2 * w);
         }
-        bool low = cfg.pet == 6 || cfg.pet == 11;
+        const int face = animals[cfg.pet].avatarY;
         float x = center + (cfg.pet == 10 ? 24 : 16);
         if (!frozen)
-            gaze.follow(mouse.X - x + (low ? 0 : 12), (low ? 265 : 225) - mouse.Y, dt);
+            gaze.follow(mouse.X - x + (face == 16 ? 0 : 12), 225 + (49 - face) * 1.2 - mouse.Y, dt);
         int ratio = std::clamp(int(ceil(scale)), 1, 4);
         auto quantize = [](double value) { return std::round(value * 128) / 128; };
         Shot shot{cfg.pet,

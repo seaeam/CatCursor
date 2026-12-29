@@ -1,0 +1,103 @@
+# 构建、测试与发布
+
+[回到首页](../README.md) · [使用指南](guide.md) · [打包记录](https://github.com/seaeam/CatCursor/actions/workflows/ci.yml)
+
+## 从源码构建
+
+以下命令都在仓库根目录执行。
+
+### macOS
+
+安装 Xcode 或带 Swift 的命令行工具。运行 `zsh build.sh` 会在 `dist/` 下生成本机架构的应用和 DMG。发布时运行 `zsh build.sh --release` 分别生成 Apple 芯片和 Intel 两份 DMG，再运行 `bash scripts/test-macos.sh` 挂载两份镜像，检查签名、架构和版本，并运行本机架构的应用自测。
+
+```sh
+zsh build.sh
+open "dist/猫猫光标.app"
+```
+
+### Windows
+
+安装 Visual Studio 2022，勾选「使用 C++ 的桌面开发」和 Windows SDK。装好 Node.js 和 npm 后，在 PowerShell 中运行以下命令。
+
+```powershell
+.\Windows\build.ps1 -Architecture x64
+.\dist\CatCursor-Windows-x64.exe
+```
+
+将 `x64` 换成 `x86` 或 `arm64` 可分别构建其他架构。脚本会检查 EXE 的架构和版本号，并输出 SHA-256 校验值。增量编译和测试见 [Windows 开发说明](../Windows/native/README.md)。
+
+### 提交前测试
+
+安装 Node.js 24 和本机的构建工具。每次克隆仓库后，在仓库根目录启用一次 Git 钩子。
+
+```sh
+git config --local core.hooksPath .githooks
+```
+
+正常执行 `git commit` 时，钩子会把暂存区导出到临时目录，测试失败就中止提交。未暂存的修改和工作区里的 `dist/` 不受影响。要手动检查整个工作区，可运行 `sh scripts/test-local.sh`，Windows 上使用 Git Bash。
+
+- 所有平台运行版本、动画、两端绘图一致性和 Windows 控件时序测试。Linux 需要支持 C++17 的编译器。
+- macOS 另行构建并挂载两份 DMG，运行本机应用的控件和完整动作自测。
+- Windows 另行构建本机架构的 EXE，运行原生自测、设置截图和性能基准。
+
+本地钩子只覆盖当前机器能运行的原生程序。双端改动发布前，应在两个系统上各运行一次。Git 允许跳过钩子，GitHub 不会补跑测试。
+
+只运行跨平台动画测试可用以下命令。
+
+```sh
+npm ci --prefix Windows/native
+node Windows/native/pack.cjs
+node scripts/version.cjs check
+node --test Tests/motion.test.cjs Tests/windows-parity.cjs Tests/version.test.cjs
+```
+
+测试覆盖动作、手势、加载状态、侧跑和眩晕表情。还会在 30、60、120 Hz 下检查尾巴和四爪的运动轨迹，并对比两端在相同输入和采样密度下的绘图指令。运行 `node --test Tests/updates.test.cjs` 可单独检查版本比较和安装包选择。macOS 构建自测还会用本地 DMG 验证校验失败、原位替换和回滚。
+
+<details>
+<summary>macOS 自测、拖动性能测试和逐帧导出</summary>
+
+构建完成后，退出正在运行的猫猫光标，再分别运行自测和拖动性能测试。
+
+```sh
+"dist/猫猫光标.app/Contents/MacOS/CatCursor" --self-test
+"dist/猫猫光标.app/Contents/MacOS/CatCursor" --self-test --test-controls
+"dist/猫猫光标.app/Contents/MacOS/CatCursor" --self-test --all-poses
+"dist/猫猫光标.app/Contents/MacOS/CatCursor" --benchmark-pointer
+"dist/猫猫光标.app/Contents/MacOS/CatCursor" --benchmark-drag
+"dist/猫猫光标.app/Contents/MacOS/CatCursor" --benchmark-settings
+```
+
+加上 `--all-poses` 会按设置窗口的实际预览尺寸，逐帧渲染 36 种宠物的 16 个动作，共 16,056 帧。遇到无效数据、空帧或画面碰到预览边缘时，测试会报出宠物、动作和帧序号并退出。尾巴、耳朵和四肢的遮挡关系还需要看动作图确认。
+
+`--test-controls` 使用临时偏好设置，检查音量和不透明度滑块的拖动数值以及窗口位置。进行性能测试时请保持显示器唤醒。`--benchmark-pointer` 模拟连续移动，分别输出标记窗口的位置更新间隔和宠物帧率，不包含物理鼠标与显示器的输入输出延迟。设置性能测试会在模拟拖动时切换动物、动作、设置和语言，记录主线程显示回调间隔和大图预览的首次绘制时间。回调频率反映主线程的响应情况，单个宠物动画可以采用不同的帧率。
+
+要逐帧查看黑猫的动作，可以在自测时指定输出目录。目录里会生成 446 帧动画和不同倍率的指针样图，还会输出 36 种动物的动作、八方向对照图和中英文设置界面。
+
+```sh
+mkdir -p dist/test-images
+CAT_TEST_IMAGES=dist/test-images "dist/猫猫光标.app/Contents/MacOS/CatCursor" --self-test
+```
+
+</details>
+
+<details>
+<summary>重新生成应用图标、DMG 背景和睡猫插图</summary>
+
+仓库已包含应用图标、托盘/菜单栏图标、macOS DMG 背景与自定义卷标以及睡猫插图。修改睡姿或构图后，用以下命令重新生成图片，再构建应用。
+
+```sh
+npm ci --prefix Windows/native
+node Assets/RenderIcons.cjs
+```
+
+</details>
+
+## 发布新版本
+
+1. 在 [CHANGELOG.md](../CHANGELOG.md) 顶部添加新版本的日期和说明，沿用上一条记录的下载表格，将下载链接中的标签改为新版本。
+2. 运行 `node scripts/version.cjs bump 1.2.0`，把示例版本换成目标版本。脚本同步 `VERSION`、macOS 和 Windows 版本信息。
+3. 运行上面的测试和受影响平台的构建自测。将版本、日志和代码一起合入 `main`。
+
+Pull Request 和普通推送不占用打包机器。更新 `main` 的 `VERSION` 后，GitHub Actions 直接打包并发布两份 macOS DMG、三份 Windows EXE 和 `SHA256SUMS`。发布说明取自更新日志中对应版本的内容。已发布的版本不会被覆盖。发布中断后，可在 Actions 中选择 `main` 手动运行打包工作流。
+
+README 中的动图和图片放在 `docs/media/`。演示视频单独上传到对应版本的 Release，文档链接使用固定版本号，方便回看历史演示。上传后核对文件名和下载内容。

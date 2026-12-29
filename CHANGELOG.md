@@ -1,5 +1,35 @@
 # 更新日志
 
+## [1.1.0] - 2026-12-30
+
+### 24 只新伙伴来追鼠标了
+
+![布偶猫、边境牧羊犬、美西螈、寄居蟹、水獭和企鹅的动作预览](https://raw.githubusercontent.com/seaeam/CatCursor/v1.1.0/docs/media/pets.gif)
+
+从日本短尾猫到美西螈，猫猫光标现在有 **36 只宠物、16 种动作**。点设置窗口右上角的头像就能换一只，也可以从菜单栏或托盘按类别挑选。升级后会保留原来那只宠物的配色。
+
+[看 24 只新宠物的图鉴](https://raw.githubusercontent.com/seaeam/CatCursor/v1.1.0/docs/media/new-pets.png) · [下载动作演示 MP4（40 秒）](https://github.com/seaeam/CatCursor/releases/download/v1.1.0/CatCursor-pets.mp4)
+
+### 工作时趴在旁边，看电影时悄悄离开
+
+- **普通桌面和最大化窗口**里，鼠标停下来，宠物会坐下、打盹，一直留在桌面上。
+- **全屏播放或游戏**时，鼠标静止约 2 秒后，宠物和圆点一起退场。兔子会轻跳，螃蟹会收钳横移。移动、点击、滚动或退出全屏，圆点立即回来，宠物再跟上。多屏时只看鼠标所在的屏幕。
+- **宠物光标整体**会保持在普通应用窗口上方。「指针 → 始终置顶」只管圆点和爪子的前后关系，原有选择会保留。遇到受保护的系统授权界面，会交还系统指针。
+- **动作细节**也做了调整。眨眼时眼神和高光自然收起，靠近屏幕边缘时，长尾巴、耳朵和爪子有了更多活动空间。开启系统的减少动态效果后，进退场只做短暂淡入淡出。
+
+[看圆点置顶对照图](https://raw.githubusercontent.com/seaeam/CatCursor/v1.1.0/docs/media/marker-order.png) · [下载点击与全屏演示 MP4（14 秒）](https://github.com/seaeam/CatCursor/releases/download/v1.1.0/CatCursor-cursor.mp4)
+
+### 下载与升级
+
+已安装的用户可以在「设置 → 通用」点「检查更新」，再点「立即更新」。手动替换前请先退出旧版。
+
+| 系统 | 选择机型下载 |
+| --- | --- |
+| macOS 14 或更新版本 | [Apple 芯片](https://github.com/seaeam/CatCursor/releases/download/v1.1.0/CatCursor-macOS-Apple-Silicon-arm64.dmg) · [Intel 芯片](https://github.com/seaeam/CatCursor/releases/download/v1.1.0/CatCursor-macOS-Intel-x86_64.dmg) |
+| Windows 10 版本 2004 起、Windows 11 | [Intel / AMD 64 位](https://github.com/seaeam/CatCursor/releases/download/v1.1.0/CatCursor-Windows-x64.exe) · [Windows 10 32 位](https://github.com/seaeam/CatCursor/releases/download/v1.1.0/CatCursor-Windows-x86.exe) · [Windows 11 ARM64](https://github.com/seaeam/CatCursor/releases/download/v1.1.0/CatCursor-Windows-arm64.exe) |
+
+Mac 打开 DMG，把「猫猫光标」拖入「应用程序」。Windows 保存 EXE 后双击运行。macOS 版使用本地签名，未经 Apple 公证，Windows 版未签名。可用 [SHA256SUMS](https://github.com/seaeam/CatCursor/releases/download/v1.1.0/SHA256SUMS) 核对安装包。
+
 ## [1.0.4] - 2026-12-29
 
 ### macOS 安装界面与双端图标优化

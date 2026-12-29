@@ -3,7 +3,7 @@
 globalThis.dispatch = function(op,a,b,c,d,e,f,g,h,i,j,k,l,m,n) {
     switch(op) {
         case 0: reset(); appearance.configure(a,!!b,c); return;
-        case 1: return updatePet(a,b,c,d,e,f,g,h,i,0,0,j,!!k);
+        case 1: return updatePet(a,b,c,d,e,f,g,h,i,0,0,j,!!k,l||0);
         case 2: return ballFrame();
         case 3: movePointer(a,b,c); return;
         case 4: scrollPointer(a,b,c); return;

@@ -50,10 +50,11 @@ struct PetFrame: Hashable {
   var transition = 1.0
   var gaze: PetGaze?
   var moving = false
+  static func stageScale(for clip: String) -> Double { clip == "meow" ? 1.38 : 1.67 }
   static func seated(_ model: SettingsModel, facing: Double = 0, pixels: Int = 3) -> PetFrame {
     PetFrame(
       coat: model.pet.key, color: model.color, shading: model.shading,
-      clip: "sit", phase: 0.75, scale: 1.67, facing: facing, pixels: pixels)
+      clip: "sit", phase: 0.75, scale: stageScale(for: "sit"), facing: facing, pixels: pixels)
   }
   var large: Bool { scale > 1 }
   var size: CGSize {
@@ -270,10 +271,10 @@ struct LivePreview: NSViewRepresentable {
         // This view uses a bottom-left origin. AppKit handles the window's
         // screen, zoom and drawer translation when converting the pointer.
         let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        let low = frame.coat == "spider" || frame.coat == "crab"
-        let eyeY: Double = low ? 105 : 145
+        let face = Pet.all.first { $0.key == frame.coat }?.avatarY ?? 49
+        let eyeY = 145 - (49 - face) * 1.2
         gaze.follow(
-          dx: point.x - (low ? 180 : 168),
+          dx: point.x - (face == 16 ? 180 : 168),
           dy: (isFlipped ? bounds.height - point.y : point.y) - eyeY,
           elapsed: lastTick > 0 ? now - lastTick : 0.016)
         frame.gaze = gaze.sample

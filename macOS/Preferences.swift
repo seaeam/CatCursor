@@ -43,42 +43,6 @@ enum Family: Int, CaseIterable {
   }
 }
 
-extension Pet {
-  var family: Family {
-    switch key {
-    case "black", "orange": return .cats
-    case "hamster", "rabbit": return .small
-    case "spider": return .spiders
-    case "panda", "fox", "crab": return .wild
-    default: return .dogs
-    }
-  }
-
-  func name(_ l: Language) -> String {
-    let names = [
-      "black": "Shorthair", "orange": "Tabby", "dog": "Brown dog", "pug": "Pug",
-      "dachshund": "Dachshund", "golden": "Golden", "hamster": "Hamster",
-      "rabbit": "Rabbit", "spider": "Spider", "panda": "Red panda", "fox": "Fox", "crab": "Crab",
-    ]
-    return l(title, names[key] ?? key)
-  }
-
-  var ink: String {
-    switch key {
-    case "orange": return "#B4520F"
-    case "fox": return "#DB6224"
-    case "panda": return "#AF4729"
-    case "crab": return "#F15F41"
-    case "spider": return "#302542"
-    case "pug": return "#9C8260"
-    case "golden", "hamster": return "#DA9A40"
-    case "rabbit": return "#78828F"
-    case "dog": return "#93603C"
-    default: return "#050505"
-    }
-  }
-}
-
 // Keep routing and preview state alive when the menu changes or a file sheet closes.
 final class SettingsModel: ObservableObject {
   unowned let app: App
@@ -138,7 +102,7 @@ final class SettingsModel: ObservableObject {
       playing = nil
     }
     if key == "opacity" {
-      app.panel.alphaValue = defaults.double(forKey: key)
+      app.updateOpacity()
       objectWillChange.send()
     } else if key == "soundVolume" {
       app.sounds.gain = defaults.float(forKey: key)
@@ -303,10 +267,21 @@ extension App: NSWindowDelegate {
     add(
       l("登录时启动", "Open at login"), #selector(toggleLogin), SMAppService.mainApp.status == .enabled)
     m.addItem(.separator())
-    for (index, animal) in Pet.all.enumerated() {
-      add(animal.name(l), #selector(selectPet(_:)), animal.key == pet.key)
-      m.items.last?.tag = index
+    let pets = NSMenu()
+    for family in Family.allCases {
+      let group = NSMenu()
+      for (index, animal) in Pet.all.enumerated() where animal.family == family {
+        let entry = group.addItem(
+          withTitle: animal.name(l), action: #selector(selectPet(_:)), keyEquivalent: "")
+        entry.target = self
+        entry.tag = index
+        entry.state = animal.key == pet.key ? .on : .off
+      }
+      let item = pets.addItem(withTitle: family.title(l), action: nil, keyEquivalent: "")
+      item.state = pet.family == family ? .on : .off
+      item.submenu = group
     }
+    m.addItem(withTitle: l("宠物", "Pets"), action: nil, keyEquivalent: "").submenu = pets
     m.addItem(.separator())
     add(l("退出猫猫光标", "Quit Cat cursor"), #selector(quit))
     status.menu = m
@@ -315,7 +290,8 @@ extension App: NSWindowDelegate {
 
   @objc func previewClip(_ sender: NSMenuItem) {
     guard !paused, let name = sender.representedObject as? String else { return }
-    wake()
+    previewUntil = now + ((try? clipInfo(name).duration) ?? 0)
+    mouseActivity()
     drawFrame("preview:" + name, testLeft: false)
   }
 

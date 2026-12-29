@@ -201,7 +201,7 @@ struct Window : SettingsView {
     void activate(int id) {
         dirty = true;
         card.valid = false;
-        if (id >= Pet && id < Pet + 12) {
+        if (id >= Pet && id < ActionId) {
             preview.clear();
             cfg.pet = id - Pet;
             playing = -1;
@@ -212,7 +212,7 @@ struct Window : SettingsView {
             tab = id - Tab;
             resetScroll();
             return;
-        } else if (id >= Group && id < Group + 5) {
+        } else if (id >= Group && id < Group + int(std::size(families))) {
             if (family == id - Group)
                 return;
             transition(211);
@@ -223,7 +223,7 @@ struct Window : SettingsView {
             cfg.size = sizes[id - SizeChoice];
         else if (id >= Pointer && id < Pointer + 3)
             cfg.pointer = id - Pointer;
-        else if ((id >= Tile && id < Tile + 6) || (id >= ActionId && id < ActionId + 16)) {
+        else if (id >= ActionId && id < Tile + int(std::size(actions))) {
             playing = id >= Tile ? actions[id - Tile] : id - ActionId;
             started = now();
             if (playing == 14 && shared)

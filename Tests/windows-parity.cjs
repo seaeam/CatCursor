@@ -7,12 +7,46 @@ const fs = require('node:fs');
 const path = require('node:path');
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const mac = vm.createContext({});
-for (const file of ['macOS/animals.js', 'Resources/yarn.js', 'macOS/Geometry.js', 'macOS/Appearance.js'])
+for (const file of ['macOS/animals.js', 'Resources/yarn.js', 'macOS/Geometry.js',
+                    'macOS/PetPatterns.js','macOS/PetModels.js','macOS/PetPresence.js','macOS/Appearance.js'])
     vm.runInContext(read(file), mac, {filename: file});
 const win = vm.createContext({});
 vm.runInContext(read('dist/native/motion.js'), win);
 const configure = vm.runInContext('appearance.configure', mac);
 const pets = [...read('macOS/Volume.swift').matchAll(/Pet\("(\w+)"/g)].map(match => match[1]);
+
+const original = 'black orange dog pug dachshund golden spider hamster rabbit fox panda crab'.split(' ');
+const additions = [
+    'scottishFold japaneseBobtail britishShorthair munchkin ragdoll bengal sphynx persian',
+    'jackRussell borderCollie spitz',
+    '',
+    'burgerHamster axolotl frog duck hermitCrab',
+    'possum otter capybara penguin giantPanda wolf lion tiger',
+].map(s => s ? s.split(' ') : []);
+
+test('both native catalogs include the expanded families and all existing keys', () => {
+    const expected = original.concat(...additions);
+    assert.deepEqual(pets.slice(0, original.length), original, 'legacy colour slots');
+    assert.deepEqual(pets.slice().sort(), expected.sort());
+    const header = read('dist/native/catalog.h');
+    const rows = [...header.matchAll(/\{L"(\w+)",L"([^"]+)",L"([^"]+)",(\d+),0x([\da-f]+),(\d+),L"(\w+)",(\d+),L"(\w+)",L"(\w+)"\}/gi)];
+    assert.deepEqual(rows.map(r=>r[1]), pets);
+    for (const [,key,zh,en,family,ink,avatar,up,count,down,happy] of rows) {
+        assert.ok(/\p{Script=Han}/u.test(zh) && /^[A-Z]/.test(en),key);
+        assert.ok(+avatar>0 && +avatar<75, key+' avatar');
+        if (!original.includes(key)) assert.ok(additions[family].includes(key), key+' family');
+        for (const sound of [happy,down+1,down+2,...Array.from({length:+count},(_,i)=>up+(i+1))])
+            assert.ok(fs.existsSync(path.join(__dirname,'..','macOS/Sounds',sound+'.mp3')), key+' '+sound);
+    }
+});
+
+test('new pets can be selected, tinted and imported even before drawing an existing pet', () => {
+    for (const key of additions.flat()) {
+        const json = JSON.stringify({coat:key,color:'#A487D1',shading:true,scale:1.16,opacity:.73});
+        assert.equal(win.dispatch(6,json),key+' #A487D1 1 116 73',key);
+        assert.equal(mac.CatRig.COATS[key]?.animal, key, key+' model');
+    }
+});
 
 function same(a, b, label) {
     assert.equal(a[0], b[0], label + ' command length');
@@ -22,7 +56,7 @@ function same(a, b, label) {
 }
 
 test('all pets and actions emit identical drawing commands at equal sampling density', () => {
-    assert.equal(pets.length, 12);
+    assert.equal(pets.length, 36);
     const clips = Object.keys(mac.CatClips.clips);
     assert.equal(clips.length, 16);
     for (const pet of pets) for (const clip of clips) {
@@ -32,6 +66,17 @@ test('all pets and actions emit identical drawing commands at equal sampling den
             same(mac.samplePet(...args,ratio,.91,-Math.PI/4,false,...eyes),
                 win.dispatch(5,...args,.91,...eyes,ratio), pet+' '+clip+' '+phase);
         }
+    }
+});
+
+test('detailed settings previews keep their contours, gaze and a bounded idle loop on Windows', () => {
+    for (const key of pets) for (const clip of ['sit','walk','meow']) {
+        const gaze = clip === 'sit';
+        const args = [key,clip,gaze ? .75 : .43,1,true,''];
+        const eyes = [.7,-.28,.5,-.22,gaze];
+        const frame = win.dispatch(5,...args,1,...eyes,4);
+        same(mac.samplePet(...args,4,1,-Math.PI/4,false,...eyes),frame,key+' '+clip);
+        if (gaze) assert.ok(frame[0]*8*120 <= 32*1024*1024,key+' exceeds the idle cache');
     }
 });
 
@@ -47,6 +92,17 @@ test('desktop input, switches of monitor density, loading and yarn match', () =>
             const ratio=i<15?1:2,busy=i>32;
             same(mac.updatePet(...args,0,0,ratio,busy),win.dispatch(1,...args,ratio,busy),pet+' desktop '+i);
             same(mac.ballFrame(),win.dispatch(2),pet+' ball '+i);
+        }
+    }
+});
+
+test('full-screen exit, interrupted re-entry and screen edges match the native Windows payload',()=>{
+    for (const key of pets) {
+        mac.reset(); configure(key,true,''); win.dispatch(0,key,true,'');
+        for (const [i,progress] of [0,.2,.67,.95,.5,.18,0].entries()) {
+            const args=[i*30,.03,1,1,1440,900,key,1.16,''];
+            same(mac.updatePet(...args,0,0,2,false,progress),
+                win.dispatch(1,...args,2,false,progress),key+' exit '+i);
         }
     }
 });

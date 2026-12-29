@@ -4,6 +4,46 @@
 #include <cstdint>
 
 namespace ui {
+// The foreground window must occupy this display, including the taskbar area.
+inline bool fillsMonitor(long x, long y, long r, long b, long left, long top, long right, long bottom) {
+    // The application is per-monitor DPI aware. A one-pixel inset can
+    // already be the work area reserved by an auto-hidden taskbar.
+    return x == left && y == top && r == right && b == bottom;
+}
+
+// Match macOS/CursorPresence.swift. The input thread owns the click marker,
+// so it can reappear immediately while the body is still being rendered.
+struct CursorPresence {
+    double progress = 0, deadline = 0, start = 0, from = 0;
+    bool fullscreen = false, exiting = false;
+    bool hidden() const { return exiting && progress == 1; }
+    double marker() const {
+        double k = std::clamp((progress - .42) / .58, 0., 1.);
+        return exiting ? 1 - k * k * (3 - 2 * k) : 1;
+    }
+    void activity(double time) {
+        deadline = time + 2;
+        if (!exiting)
+            return;
+        from = progress;
+        start = time;
+        exiting = false;
+    }
+    void step(double time, bool full, bool active, bool reduced) {
+        if (!full || !fullscreen || active)
+            activity(time);
+        fullscreen = full;
+        if (!exiting && full && time >= deadline) {
+            from = progress;
+            start = deadline;
+            exiting = true;
+        }
+        double duration = reduced ? .14 : exiting ? .42 : .36;
+        double t = std::clamp((time - start) / duration, 0., 1.);
+        progress = from + ((exiting ? 1 : 0) - from) * (t * t * (3 - 2 * t));
+    }
+};
+
 // Keep these aligned with PetMotion and SliderTracking in macOS/Controls.swift.
 struct Curve {
     double response, damping;
