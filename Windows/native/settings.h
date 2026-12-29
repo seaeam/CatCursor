@@ -323,8 +323,11 @@ struct SettingsView : Controls {
             tr(L"输入文字时也显示点击标记", L"Also over text fields, beside the text cursor"),
             cfg.everywhere);
         divider(397 - gap);
-        row(Captures, 397 - gap, 85, tr(L"在截屏中显示", L"Show in screenshots"),
-            tr(L"也适用于支持此选项的录屏和共享工具", L"Also in recordings and shared screens"),
+        row(Captures, 397 - gap, 85, tr(L"截图时显示宠物光标", L"Show pet in screenshots"),
+            cfg.captureFailed
+                ? tr(L"系统未能应用此设置。可先暂停宠物再截图。", L"Windows couldn't apply this. Pause the pet to hide it.")
+                : tr(L"包括点击标记和毛线球。部分截图工具可能忽略此设置。",
+                     L"Includes the marker and yarn. Some tools may ignore this."),
             cfg.captures);
         box({633, 494 - gap, 275, 144}, 20, gray);
         const wchar_t *names[] = {tr(L"爪印", L"Paw print"), tr(L"圆点", L"Dot"),

@@ -155,6 +155,24 @@ extension App {
       apply()
     }
     model.open(.settings)
+    let capture = model.toggle("showInCaptures")
+    let layers = [panel, dot, ball]
+    guard !capture.wrappedValue, layers.allSatisfy({ $0.sharingType == .none }) else {
+      print("Pet, marker and yarn must be excluded from screenshots by default")
+      exit(1)
+    }
+    for show in [true, false] {
+      capture.wrappedValue = show
+      let expected: NSWindow.SharingType = show ? .readOnly : .none
+      guard let suite = testSuite,
+        UserDefaults(suiteName: suite)?.object(forKey: "showInCaptures") as? Bool == show,
+        layers.allSatisfy({ $0.sharingType == expected })
+      else {
+        print("Screenshot preference did not persist or reach every overlay", show)
+        exit(1)
+      }
+    }
+    print("Screenshot default, persistence and all three overlay windows OK")
     model.tab = .general
     for language in ["en", "zh"] {
       model.set("language", language)
@@ -465,7 +483,6 @@ extension App {
           defaults.set(language, forKey: "language")
           defaults.set(key, forKey: "coat")
           defaults.set(pointer.rawValue, forKey: "pointer")
-          defaults.set(false, forKey: "showInCaptures")
           defaults.set(false, forKey: "showEverywhere")
           defaults.set(true, forKey: "inFront")
         }

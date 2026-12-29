@@ -264,7 +264,7 @@ final class App: NSObject, NSApplicationDelegate {
       "coat": "black", "scale": Pet.mediumScale, "sounds": true, "opacity": 1.0,
       "showIcon": true, "soundVolume": 0.6, "shading": true, "checkUpdates": true,
       "reactClicks": true, "reactScroll": true, "reactVolume": true,
-      "showInCaptures": true, "showEverywhere": true,
+      "showInCaptures": false, "showEverywhere": true,
       "pointer": defaults.bool(forKey: "keepPointer")
         ? Pointer.both.rawValue : Pointer.dot.rawValue,
     ])
@@ -469,9 +469,9 @@ final class App: NSObject, NSApplicationDelegate {
       marker.needsDisplay = true
     }
     dot.level = .init(rawValue: panel.level.rawValue + (defaults.bool(forKey: "inFront") ? 1 : -1))
-    for overlay in [panel, ball, dot] {
-      overlay.sharingType = defaults.bool(forKey: "showInCaptures") ? .readOnly : .none
-    }
+    // Keep all three desktop layers together. Capture tools control the system pointer.
+    let sharing: NSWindow.SharingType = defaults.bool(forKey: "showInCaptures") ? .readOnly : .none
+    for overlay in [panel, ball, dot] { overlay.sharingType = sharing }
     status.isVisible = defaults.bool(forKey: "showIcon")
     panel.alphaValue = min(1, max(0.1, defaults.double(forKey: "opacity")))
     if !soundEnabled { sounds.stop() }

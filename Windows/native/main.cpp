@@ -66,10 +66,6 @@ struct App {
         }
         cfg.startup = startup();
     }
-    void capture() {
-        for (HWND w : {desktop.body.hwnd, desktop.dot.hwnd, desktop.ball.hwnd})
-            SetWindowDisplayAffinity(w, cfg.captures ? WDA_NONE : 0x11);
-    }
     void apply(Config next, bool fromPanel = false) {
         Config old = cfg;
         cfg = next;
@@ -77,8 +73,8 @@ struct App {
             hotkey();
         if (old.startup != cfg.startup)
             startup(cfg.startup);
-        if (old.captures != cfg.captures)
-            capture();
+        cfg.captureFailed = old.captures == cfg.captures ? old.captureFailed
+                                                        : !desktop.showInCaptures(cfg.captures);
         if (old.paused != cfg.paused || old.pet != cfg.pet) {
             held = drag = carrying = false;
             action.clear();
@@ -100,7 +96,8 @@ struct App {
         saveAt = now() + .25;
         if (cfg.paused)
             save();
-        if (fromPanel && cfg.startup == next.startup && cfg.keyUnavailable == next.keyUnavailable)
+        if (fromPanel && cfg.startup == next.startup && cfg.keyUnavailable == next.keyUnavailable &&
+            cfg.captureFailed == next.captureFailed)
             return;
         shared.store(cfg);
         if (auto w = shared.window.load())
@@ -313,7 +310,7 @@ struct App {
         check(timer != nullptr);
         desktop.start(control);
         cursor.init();
-        capture();
+        cfg.captureFailed = !desktop.showInCaptures(cfg.captures);
         hotkey();
         RAWINPUTDEVICE mouse{1, 2, RIDEV_INPUTSINK, control};
         check(RegisterRawInputDevices(&mouse, 1, sizeof(mouse)) != FALSE);

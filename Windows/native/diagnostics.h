@@ -290,7 +290,7 @@ inline void screenshots(ui::Window &v) {
             if (id == ui::Settings && tab == 0) {
                 v.cfg.pointer = Paw;
                 v.cfg.front = true;
-                v.cfg.captures = v.cfg.everywhere = false;
+                v.cfg.everywhere = false;
             }
             v.invalidate();
             v.drawer = 0;
@@ -327,6 +327,7 @@ inline void selfTest(ui::Window &v, HINSTANCE instance) {
     std::stringstream legacy("orange\n78\n1\n");
     cfg.read(legacy);
     require(cfg.pet == 1 && cfg.size == 95 && cfg.yarn, "legacy preferences");
+    require(!cfg.captures, "legacy preferences without a capture choice must hide the pet");
     require(cfg.checkUpdates && !cfg.installUpdates, "update defaults");
     cfg.installUpdates = true;
     cfg.nextUpdateCheck = 1800000000;
@@ -423,6 +424,17 @@ inline void selfTest(ui::Window &v, HINSTANCE instance) {
     require((style & WS_OVERLAPPEDWINDOW) == WS_OVERLAPPEDWINDOW, "window buttons");
     v.render(0, {});
     click(837, 41);
+    require(!v.cfg.captures && v.find({870, 423}) == ui::Captures, "screenshot setting and default");
+    for (bool show : {true, false}) {
+        click(870, 423);
+        require(v.cfg.captures == show, "screenshot switch");
+        std::stringstream settings;
+        v.cfg.write(settings);
+        Config restored;
+        restored.read(settings);
+        require(restored.captures == show, "screenshot preference persistence");
+    }
+    log << "Screenshot switch, default and persistence passed" << std::endl;
     click(860, 181);
     require(v.drawer == ui::Settings && v.tab == 2, "navigation");
     require(v.find({850, 525}) == ui::UpdateNow, "check for updates");
@@ -518,11 +530,26 @@ inline void selfTest(ui::Window &v, HINSTANCE instance) {
                 "monitor crossing reset the motion controller");
     }
     Desktop desktop;
-    for (auto layer : {&desktop.body, &desktop.ball}) {
+    for (auto layer : {&desktop.body, &desktop.dot, &desktop.ball}) {
         layer->hwnd =
             CreateWindowEx(WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_TOOLWINDOW, L"STATIC",
                            L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, instance, nullptr);
         check(layer->hwnd != nullptr);
+    }
+    const bool canExclude = SetWindowDisplayAffinity(desktop.body.hwnd, WDA_EXCLUDEFROMCAPTURE) != FALSE;
+    for (bool show : {true, false, true}) {
+        bool applied = desktop.showInCaptures(show);
+        require(applied == (show || canExclude), "unexpected screenshot exclusion status");
+        if (!applied) {
+            log << "Window exclusion unavailable on this host, failure reported" << std::endl;
+            continue;
+        }
+        for (HWND window : {desktop.body.hwnd, desktop.dot.hwnd, desktop.ball.hwnd}) {
+            DWORD actual;
+            require(GetWindowDisplayAffinity(window, &actual) &&
+                        actual == (show ? WDA_NONE : WDA_EXCLUDEFROMCAPTURE),
+                    "incorrect screenshot mode on desktop layer");
+        }
     }
     desktop.area = {-14000, -14000, -12800, -13200};
     desktop.start(v.hwnd);
@@ -552,6 +579,7 @@ inline void selfTest(ui::Window &v, HINSTANCE instance) {
     }
     desktop.stop();
     DestroyWindow(desktop.body.hwnd);
+    DestroyWindow(desktop.dot.hwnd);
     DestroyWindow(desktop.ball.hwnd);
     log << "Worker and off-screen desktop layers at 100% and 200% passed" << std::endl;
     DestroyWindow(v.hwnd);

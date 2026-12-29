@@ -40,10 +40,10 @@ inline int petIndex(const wstring &key) {
 }
 struct Config {
     int pet = 0, size = 95, opacity = 100, volume = 60, pointer = Dot, hotkey = 0;
-    bool yarn = false, shading = true, front = false, everywhere = true, captures = true, clicks = true,
+    bool yarn = false, shading = true, front = false, everywhere = true, captures = false, clicks = true,
          scroll = true, reactVolume = true, sounds = true, lowPower = false, icon = true;
     bool zh = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_CHINESE;
-    bool startup = false, paused = false, keyUnavailable = false;
+    bool startup = false, paused = false, keyUnavailable = false, captureFailed = false;
     bool checkUpdates = true, installUpdates = false;
     long long nextUpdateCheck = 0;
     std::array<wstring, std::size(animals)> colors{};

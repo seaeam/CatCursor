@@ -113,10 +113,11 @@ struct SettingsDrawer: View {
         l("输入文字时也显示点击标记", "Also over text fields, beside the text cursor"), "showEverywhere")
       rule
       option(
-        l("在截屏中显示", "Show in screenshots"),
-        l("也适用于支持此选项的录屏和共享工具", "Also in recordings and shared screens"), "showInCaptures"
+        l("截图时显示宠物光标", "Show pet in screenshots"),
+        l("包括点击标记和毛线球。部分截图工具可能忽略此设置。", "Includes the marker and yarn. Some tools may ignore this."),
+        "showInCaptures"
       )
-      .help(l("部分录制工具会忽略此选项。", "Some capture tools may ignore this setting."))
+      .help(l("也适用于支持此设置的录屏和共享工具。", "Also applies to supported recording and screen sharing tools."))
     }
     HStack(spacing: 8) {
       ForEach([Pointer.paw, .dot, .system], id: \.self) { style in

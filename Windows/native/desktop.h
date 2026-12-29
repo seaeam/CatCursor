@@ -173,6 +173,19 @@ struct Desktop {
         ball.hide();
         dot.hide();
     }
+    bool showInCaptures(bool show) {
+        const DWORD mode = show ? WDA_NONE : WDA_EXCLUDEFROMCAPTURE;
+        bool applied = true;
+        for (HWND window : {body.hwnd, dot.hwnd, ball.hwnd}) {
+            // Try every layer even if the system rejects the first one.
+            if (!SetWindowDisplayAffinity(window, mode)) {
+                DWORD current;
+                if (!GetWindowDisplayAffinity(window, &current) || current != mode)
+                    applied = false;
+            }
+        }
+        return applied;
+    }
     bool present(const Config &c) {
         std::unique_lock<std::mutex> guard(mutex);
         if (!finished)
