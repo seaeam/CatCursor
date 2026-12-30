@@ -27,6 +27,7 @@ if [[ -n $latest && $(printf '%s\n' "$version" "$latest" | sort -V | tail -1) !=
   exit 1
 fi
 node scripts/version.cjs notes > dist/notes.md
+title=$(node scripts/version.cjs title)
 node scripts/packages.cjs > dist/assets.txt
 cd dist
 packages=()
@@ -47,7 +48,7 @@ if [[ $existing == true ]]; then
   [[ $draft == "$GITHUB_SHA" ]] || { echo "Unrelated release draft for $tag" >&2; exit 1; }
   gh release upload "$tag" "${packages[@]}" SHA256SUMS --clobber
 else
-  gh release create "$tag" --draft --target "$GITHUB_SHA" --title "CatCursor $tag" \
+  gh release create "$tag" --draft --target "$GITHUB_SHA" --title "$title" \
     --notes-file notes.md "${packages[@]}" SHA256SUMS
 fi
 gh release edit "$tag" --draft=false --latest

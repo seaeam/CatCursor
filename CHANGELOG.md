@@ -1,5 +1,24 @@
 # 更新日志
 
+## [1.1.2] - 2026-12-30 · 36 只宠物，各有小动作
+
+这次为 36 只宠物分别打磨了动作。试试轻轻晃两下鼠标，再停下来看看。
+
+- **开心转圈**时，英短会先翘起尾巴，金毛会扭着屁股摇尾巴，小熊猫会举起前爪，扬起蓬松的环纹尾巴。
+- **鼠标停下**后，宠物会收住最后一步，坐稳再慢慢趴下。耳朵偶尔动一动，尾尖也会跟着放松。
+- 在设置窗口的「全部动作」里选中「坐下」，多看几秒，还能看到折耳猫踩奶、日本短尾猫招手、水獭洗脸。
+
+### 下载与升级
+
+已安装的用户可以在「设置 → 通用」点「检查更新」，再点「立即更新」。手动替换前请先退出旧版。
+
+| 系统 | 选择机型下载 |
+| --- | --- |
+| macOS 14 或更新版本 | [Apple 芯片](https://github.com/seaeam/CatCursor/releases/download/v1.1.2/CatCursor-macOS-Apple-Silicon-arm64.dmg) · [Intel 芯片](https://github.com/seaeam/CatCursor/releases/download/v1.1.2/CatCursor-macOS-Intel-x86_64.dmg) |
+| Windows 10 版本 2004 起、Windows 11 | [Intel / AMD 64 位](https://github.com/seaeam/CatCursor/releases/download/v1.1.2/CatCursor-Windows-x64.exe) · [Windows 10 32 位](https://github.com/seaeam/CatCursor/releases/download/v1.1.2/CatCursor-Windows-x86.exe) · [Windows 11 ARM64](https://github.com/seaeam/CatCursor/releases/download/v1.1.2/CatCursor-Windows-arm64.exe) |
+
+Mac 打开 DMG，把「猫猫光标」拖入「应用程序」。Windows 保存 EXE 后双击运行。macOS 版使用本地签名，未经 Apple 公证，Windows 版未签名。可用 [SHA256SUMS](https://github.com/seaeam/CatCursor/releases/download/v1.1.2/SHA256SUMS) 核对安装包。
+
 ## [1.1.1] - 2026-12-30
 
 ### 宠物动作与表情

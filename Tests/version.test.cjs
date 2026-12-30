@@ -67,6 +67,10 @@ test('bump synchronizes all manifests and rejects regressions and drift', t => {
     assert.equal(cli('bump','0.2.3'),'0.2.3');
     assert.equal(cli('check'),'0.2.3');
     assert.equal(cli('notes'),'Changes');
+    assert.equal(cli('title'),'CatCursor v0.2.3');
+    write('CHANGELOG.md','## [0.2.3] - 2026-01-01 · 宠物动作\r\n\r\nChanges\r\n');
+    assert.equal(cli('title'),'CatCursor v0.2.3 · 宠物动作');
+    assert.equal(cli('notes'),'Changes');
     assert.throws(() => cli('bump','0.2.2'));
     const rc = fs.readFileSync(path.join(dir,'Windows/native/app.rc'),'utf8');
     assert.match(rc,/FILEVERSION 0,2,3,0/);

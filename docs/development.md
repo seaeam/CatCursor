@@ -53,6 +53,19 @@ node --test Tests/motion.test.cjs Tests/windows-parity.cjs Tests/version.test.cj
 
 测试覆盖动作、手势、加载状态、侧跑和眩晕表情。还会在 30、60、120 Hz 下检查尾巴和四爪的运动轨迹，并对比两端在相同输入和采样密度下的绘图指令。运行 `node --test Tests/updates.test.cjs` 可单独检查版本比较和安装包选择。macOS 构建自测还会用本地 DMG 验证校验失败、原位替换和回滚。
 
+### 调整一只宠物的动作
+
+按 `macOS/Volume.swift` 里的宠物标识，在 `macOS/Motion/` 下找对应的 `pet(...)`。猫咪和狗狗分别放在 `Cats.js` 和 `Dogs.js`，小宠和蜘蛛放在 `Small.js`，野生动物放在 `Wild.js`。同一副骨架可以对应不同的动作，比如黑猫和橘猫。
+
+- `PetMotion.js` 负责步幅、落脚、转身、过渡和点击时机。普通动作的时间是 0 到 1 的进度，叫声使用连续秒数和音量包络。左右爪和双爪共享每只宠物的 `tap`，在进度 0.4 接触指针。
+- 伸爪用 `chest.reach`，贴地滑行用 `chest.slide`。两者在 `animals.js` 的 `CatPose.rest()` 中从 0 开始，和肩部一起插值到 1。跟随鼠标时，控制器会拉长步幅、调整落脚位置，因此不能根据脚伸得多远来判断动作。
+- `PetModels.js` 在姿态混合后按体型调整关节和接地位置。`PetPatterns.js` 和 `Appearance.js` 处理可见的毛色、肉垫、眼睛和特殊肢体。增加脚本时，同步检查 `scripts/pet-sources.cjs` 和 `macOS/Drawing.swift` 的加载顺序。
+- `appearance.resolve` 算出的关节坐标只用于当前帧。屏幕边界、阴影和 `CatRig.draw` 通过 `model` 共用这份结果。若改变姿势或旋转角度，需要重新求解。
+- 鼠标停下约 1 秒后宠物坐下，约 2.2 秒后开始趴下。这段时间以收步、转耳、眨眼和呼吸为主。招手、洗脸等需要更长时间的动作放在站立或坐姿预览的后半段，留足准备和收势的时间。
+- 长尾宠物在 `tail` 里分别设置站立、坐下、伸爪和发声的姿态。开心转圈时用 `flag` 设计尾根的高度、左右摆幅和尾尖的弧度，考虑短尾、卷尾和尾鳍各自的活动范围。尾巴的高度由动作决定，镜头转向时保持连续。
+- 桌面的 `tailDynamics` 为每个控制器单独保存尾巴的速度和朝向。停下时选定身体朝向，蜷睡时头、前爪和尾巴落在相应的一侧。`landTurn` 在转圈结束前补齐手势中心和指针落点之间的小偏差。预览可以跳到任意帧，不能依赖上次采样。
+- 在 `Tests/motion.test.cjs` 中用实际控制器验证两侧停步和轻晃鼠标。再从正面和左右两侧看一遍快慢步、连击、翻滚和起身，确认小尺寸下也能看清肢体。
+
 <details>
 <summary>macOS 自测、拖动性能测试和逐帧导出</summary>
 
@@ -97,7 +110,7 @@ node Assets/RenderIcons.cjs
 
 ## 发布新版本
 
-1. 在 [CHANGELOG.md](../CHANGELOG.md) 顶部添加新版本的日期和说明，沿用上一条记录的下载表格，将下载链接中的标签改为新版本。
+1. 在 [CHANGELOG.md](../CHANGELOG.md) 顶部添加新版本的日期和说明，沿用上一条记录的下载表格，将下载链接中的标签改为新版本。日期后可加 ` · 标题`，发布时会接在版本号后面。
 2. 运行 `node scripts/version.cjs bump 1.2.0`，把示例版本换成目标版本。脚本同步 `VERSION`、macOS 和 Windows 版本信息。
 3. 运行上面的测试和受影响平台的构建自测。将版本、日志和代码一起合入 `main`。
 
