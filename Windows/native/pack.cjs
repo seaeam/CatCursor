@@ -19,9 +19,8 @@ const pets = [...catalog.matchAll(/Pet\(\s*"(\w+)",\s*"([^"]+)",\s*"([^"]+)",\s*
 if (new Set(clips.map(v=>v[1])).size!==16 || !pets.length || families.some(k=>!titles.has(k)) ||
     new Set(pets.map(v=>v[1])).size!==catalog.match(/\bPet\(/g).length ||
     pets.some(row=>!families.includes(row[4]))) throw Error('Unexpected macOS catalog');
-const script = ['../../macOS/animals.js','../../Resources/yarn.js','../../macOS/Geometry.js',
-  '../../macOS/PetPatterns.js','../../macOS/PetModels.js','../../macOS/PetPresence.js',
-  '../../macOS/Appearance.js','kernels.js','runtime.js'].map(read).join('\n;\n');
+const sources = require('../../scripts/pet-sources.cjs').map(file=>'../../'+file);
+const script = [...sources,'kernels.js','runtime.js'].map(read).join('\n;\n');
 const code = transformSync(script,{target:'es2015',charset:'ascii',format:'iife',legalComments:'none'}).code;
 write('motion.js','this.globalThis=this;\n'+read('compat.js')+'\n'+code);
 write('catalog.h',`#pragma once

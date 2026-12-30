@@ -17,13 +17,13 @@ function axolotlGill(side,joint,index,cranial) {
 
 // Dimensions are in joint space, before the common orthographic camera and
 // the user's scale. Each breed has one skeleton for flat and shaded drawing.
-function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
+function registerPetModels({rig, warm, bubbleLetters, patterns}) {
     const {sin, cos, PI, min, max, abs} = Math;
     const {clamp, mix, ss, bump, TAU} = CatClips.tools;
     const cool = {...warm, shade:[132,146,174], glow:[194,219,255], bright:.26, back:[177,190,218]};
     const pink = {...warm, shade:[198,128,152], glow:[255,211,202], back:[250,166,178]};
     const cream = '#FFF2D9', cocoa = '#452C2B', slate = '#262331', rose = '#D97879';
-    const patterns = petPatterns(drawing);
+    const models = {};
 
     // Sections run from the mobile tip to the hinge. Rotate each section
     // about the same anchor so bends stay connected as the head rolls.
@@ -117,7 +117,8 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
             paint:(c,m,p,t,style)=>patterns.paint(c,m,p,t,style,spec),
             face:(c,m,p,t,style)=>patterns.face(c,m,p,t,style,spec),
         });
-        animate(key,spec);
+        models[key]=spec;
+        CatClips.own[key]={swish:-(gait.swish ?? .85)};
     }
 
     // Retarget after input blending. Do not edit the controller's cached pose:
@@ -156,7 +157,7 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
         const fall=ss(.28,1.55,abs(CatPose.wrap(p.root.roll)));
         const upright=articulation(p);
         const short=clamp((22-leg)/8);
-        const reach=ss(26,40,max(p.legFL.z,p.legFR.z))*upright*ss(-2,5,p.pelvis.y-p.chest.y);
+        const reach=upright*clamp(p.chest.reach);
         // Bring the shoulder forward on a deep stretch or a tap. The ground
         // target itself is shared with the impact marks and yarn controller.
         p.chest.z+=reach*(1+short*7);
@@ -164,14 +165,14 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
         p.pelvis.y-=short*reach*ss(23,32,p.pelvis.y)*5;
         // Leave a little space between the cheek and the folded wrists.
         p.head.z+=fall*5;
-        p.head.x-=fall*3;
+        p.head.x-=Math.sign(p.root.roll)*fall*3;
         for (const id of ['legFL','legFR','legBL','legBR']) {
             const front=id[3]==='F', side=id[4]==='L' ? 1 : -1;
             const base=front ? p.chest : p.pelvis;
             const foot=p[id]={...p[id]};
             // The controller lengthens a stride again at desktop speed.
             // Keep planted paws down and compress the horizontal excursion.
-            const lift=front ? ss(21,42,foot.y)*ss(11,23,abs(foot.x)) : 0;
+            const lift=front ? ss(0,18,foot.y) : 0;
             const limit=upright*(front ? 1-max(reach,lift) : 1)*(1-sitting(p));
             if (limit) {
                 const span=leg*(front ? .86 : .93);
@@ -180,191 +181,30 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
                 foot.x=mix(foot.x,base.x+side*9+clamp(dx,-span,span),weight);
                 foot.z=mix(foot.z,base.z+clamp(dz,-span,span),weight);
             }
-            if (lift) {
-                foot.x=mix(foot.x,base.x+side*(12+leg*.88),lift);
-                foot.y=mix(foot.y,base.y+leg*.53,lift);
-                foot.z+=lift*(2+short*3);
-                foot.curl=mix(foot.curl,.15,lift);
-            }
-            if (fall) {
-                // Fold the forepaws towards the bib. The hind feet open a
-                // little further and retain the recoil and alternating kick.
-                const spread=front ? g.fold ?? .19 : g.kick ?? .43;
-                const x=base.x+side*(9+leg*spread);
-                const kick=side*sin(4*p.eyes.phase+(front ? .8 : 0));
-                const y=base.y-9.6-leg*(front ? .78 : .74)+kick*1.1;
-                const z=base.z-(front ? 5 : 1);
-                foot.x=mix(foot.x,x+.17*(foot.x-x),fall);
-                foot.y=mix(foot.y,y+.17*(foot.y-y),fall);
-                foot.z=mix(foot.z,z+.26*(foot.z-z)+kick*1.5,fall);
-                // The wrists fold towards the chest, but the soles face out.
-                // Keep the toes pointing forward along the reclining body.
-                foot.curl=mix(foot.curl,front ? .22 : .1,fall);
-            }
         }
         const tail=p.tail;
         if (g.lowTail) {
             // Also covers wake-up stretches and live grabs, which replace
             // the clip tail after the stride has been sampled.
-            const high=ss(.05,1,tail.lift)*upright;
+            const high=ss(.05,1,tail.lift)*upright*(1-clamp(p.fx.purr));
             tail.lift-=high*g.lowTail;
             tail.curlUp-=high*g.lowTail*.43;
         }
-        if (spec.carriage) {
-            // Foreshortening can put an upright tail between the ears.
-            // Ease only the elevation over the whole forward hemisphere;
-            // never steer the tail sideways or reverse the tip's motion.
-            const facing=max(0,cos(p.root.yaw));
-            const dip=facing*facing*upright*ss(12,21,p.head.y)*(1-ss(.84,1.9,abs(tail.side)));
-            // Lower gradually with the head. A paw can cover the entire
-            // distance to its target in a single frame on a click.
-            const low=1-ss(19,36,p.head.y);
-            tail.lift-=dip*max(0,tail.lift+.54*tail.curlUp+.37+.39*low);
-        }
-        if (fall) {
-            // The tail trails along the ground as the hips roll over.
-            // Express that direction in the rotating body's local frame.
-            // Otherwise the base can point straight down, making the floor
-            // constraint flip the whole tail to the other side on landing.
-            const c=cos(p.root.roll), s=sin(p.root.roll);
-            tail.side=mix(tail.side,Math.atan2(.69*c-.24*s,.68),fall);
-            tail.lift=mix(tail.lift,Math.asin(-.69*s-.24*c),fall);
-            tail.curlSide=mix(tail.curlSide,g.plume ? -.88 : -.52,fall);
-            tail.curlUp*=1-fall*.67;
-        }
     }
 
-    // The base follows the hips, with a delayed bend travelling to the tip.
-    // Carriage angles are local to the spine, independent of camera bearing.
-    function carryTail(tail,carriage,name,phase) {
-        const [walkLift,walkCurl,runLift,runCurl,swing]=carriage;
-        const rest=name==='idle', run=name==='run';
-        const beat=run ? phase : phase*2;
-        const wag=rest ? phase*2 : phase;
-        const lift=rest ? -.71 : run ? runLift : walkLift;
-        const bend=rest ? .91 : run ? runCurl : walkCurl;
-        tail.lift=lift+(rest ? .025 : run ? .086 : .052)*cos(beat-.83);
-        tail.curlUp=bend+(rest ? .07 : .14)*cos(beat-1.9);
-        tail.side=(rest ? -.43 : 0)+swing*.42*sin(wag-.65);
-        tail.curlSide=(rest ? -.35 : 0)+swing*.83*sin(wag-1.51);
-        tail.wave=swing*(rest ? .61 : .42);
-        tail.phase=wag;
-    }
-
-    function animate(key, spec) {
-        const g=spec.gait || {};
-        // A positive turn rotates the rear towards -x. Countersteer so the
-        // tail lags behind the hips instead of accelerating into the turn.
-        const own=CatClips.own[key]={swish:-(g.swish ?? .85)};
-        const base=spec.dog ? CatClips.own.dog : {};
-        for (const name of CatClips.names) {
-            own[name]=(t,yaw,original)=>{
-                const cycle=name==='walk' && g.quickSteps ? (2*t)%1 : t;
-                const p=base[name] ? base[name](cycle,yaw,original) : original(cycle,yaw);
-                const run=name==='run', moving=run || name==='walk';
-                const phase=TAU*t;
-                if (moving) {
-                    const beat=TAU*cycle*(run ? 1 : 2);
-                    const lift=(g.bounce||0)*(.5-.5*cos(beat))*(run ? 1.65 : 1);
-                    p.head.y+=lift;
-                    p.chest.y+=lift*.68;
-                    p.pelvis.y+=lift*.3;
-                    p.head.roll+=(g.rock||0)*sin(phase);
-                    p.earL.pitch+=lift*.066;
-                    p.earR.pitch+=lift*.066;
-                    if (g.pace) {
-                        for (const id of ['legBL','legBR','legFL','legFR']) {
-                            const foot=p[id], mid=id[3]==='B' ? -17 : 17;
-                            foot.y*=g.pace;
-                            foot.z=mid+(foot.z-mid)*g.pace;
-                        }
-                    }
-                }
-                if (name==='sit' || name==='idle' || name==='loading') {
-                    // Fold, shake and settle the ears after turning the head.
-                    const twitch=bump(t,.31,.044)-.38*bump(t,.364,.052);
-                    p.earR.splay+=(g.flick || .19)*twitch;
-                    p.earL.pitch+=(g.flick || .19)*.58*bump(t,.39,.055);
-                    p.head.pitch+=(g.nod||0)*sin(phase*2);
-                    p.head.roll+=(g.tilt||0)*bump(t,.25,.15);
-                    if (g.wave) p.tail.curlSide+=g.wave*sin(phase*2);
-                }
-                if (spec.carriage && (moving || name==='idle'))
-                    carryTail(p.tail,spec.carriage,name,phase);
-                if (spec.motion) spec.motion(p,name,t,moving,run);
-                if (name.startsWith('paw') && g.raise) {
-                    for (const arm of [p.legFL,p.legFR]) {
-                        // Short limbs lift out in front of the body. Keep the
-                        // last part of the swing and its click coordinates.
-                        const lift=ss(7,37,arm.y);
-                        arm.y=mix(arm.y,g.raise*min(1,arm.y/55),lift);
-                        arm.x*=1-(g.narrow||0)*lift;
-                        arm.z=mix(arm.z,max(arm.z,g.forward||16),lift);
-                    }
-                }
-                return p;
-            };
-        }
-    }
-
-    // Following stops for about 1 s standing, then 1.2 s sitting before
-    // lying down. Put each signature gesture in the first quarter of one
-    // of those four-second loops. Save later beats for longer previews.
-    function seated(name) { return name==='sit' || name==='loading'; }
-    function lean(p,amount) {
-        p.chest.y-=amount*.55;
-        p.head.y-=amount;
-        p.head.z+=amount*.53;
-        p.head.pitch+=amount*.012;
-    }
-    function bound(p,height) {
-        p.root.y+=height;
-        p.shadow.scale*=1-.014*height;
-        p.shadow.alpha*=1-.025*height;
-    }
-    function shoulderRoll(p,phase,amount) {
-        p.chest.roll+=amount*sin(phase);
-        p.pelvis.roll-=amount*sin(phase-.38);
-        p.head.x+=amount*12*sin(phase-.4);
-    }
     add('scottishFold', {
         leg:19, carriage:[.53,1.12,.12,.48,.32],
         fur:'#C7AF96', skull:[29,23,22.4], head:.88, ears:fold, body:stocky, extra:cheeks(19,-6,10.8),
         tail:[43,6.6,4.6], eye:'#FFE49C', dim:{eyeAz:.52,eyeR:6.2}, nose:'#A35C54',
-        earColor:'#937465', muzzleColor:cream, tabby:'#91705E', bands:4,
-        gait:{lower:2,neck:-1,flick:.43,tilt:-.16,wave:.18,bounce:1.3,rock:.054,pillow:5},
-        motion(p,name,t) {
-            // Tip the round face towards the paw and knead twice.
-            if (!seated(name) && name!=='idle') return;
-            const left=name==='sit' ? bump(t,.12,.085) : bump(t,.47,.12);
-            const right=name==='sit' ? bump(t,.22,.085) : bump(t,.63,.12);
-            p.legFL.y+=left*8;
-            p.legFR.y+=right*8;
-            p.head.roll+=.19*(right-left);
-            p.earL.pitch+=.44*left;
-            p.earR.pitch+=.44*right;
-            lean(p,(left+right)*3);
-        },
+        earColor:'#937465', muzzleColor:cream, socks:'#F3DFC2', tabby:'#91705E', bands:4,
+        gait:{lower:2,neck:-1,pillow:5},
     });
     add('japaneseBobtail', {
         leg:21, carriage:[.89,.32,.62,.46,.56],
         fur:'#F9F1DF', skull:[25,20.6,21], head:.86, ears:pointed(19,37,10), body:slim,
         tail:[15,4,7,bob], tip:slate, eye:'#91CCAA', colors:{eyeR:'#EEB250'},
         earColor:slate, otherEar:'#CF6C2F', muzzleColor:'#FFFAED',
-        gait:{swish:.35,bounce:2.8,rock:.058,neck:1,pillow:3,kick:.56},
-        motion(p,name,t,moving,run) {
-            if (moving) {
-                p.tail.lift+=.32*sin(2*TAU*t);
-                if (run) bound(p,4*bump(t,.36,.14));
-            } else if (seated(name)) {
-                // Beckon with one paw, folding the wrist on each beat.
-                const wave=ss(.03,.13,t)*(1-ss(.46,.65,t));
-                const tap=cos(TAU*5*t);
-                tuckTo(p.legFR,wave,-24,37+5*tap,26-3*tap);
-                p.legFR.curl=wave*(.52-.44*tap);
-                p.head.roll-=.18*wave;
-            }
-        },
+        gait:{swish:.35,neck:1,pillow:3,kick:.56},
     });
     add('britishShorthair', {
         leg:19.5, carriage:[.25,.96,-.04,.49,.25],
@@ -372,36 +212,14 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
         tail:[44,7.2,5.6], body:stocky, extra:cheeks(19,-6,12),
         eye:'#FFBD50', nose:'#504052', pupil:'#281B21', light:cool, muzzleColor:'#BAC5D4',
         dim:{eyeAz:.5,eyeR:5.9,eyeW:1.74}, earInner:'#BC888D',
-        gait:{lower:1.5,neck:-.8,nod:.04,bounce:.48,rock:.04,pillow:5,wave:.2},
-        motion(p,name,t,moving) {
-            if (moving) shoulderRoll(p,TAU*t,.084);
-            if (seated(name) || name==='idle') {
-                const nod=name==='idle' ? bump(t,.15,.145) : bump(t,.67,.22);
-                const blink=name==='idle' ? bump(t,.16,.09) : bump(t,.68,.115);
-                p.eyes.open*=1-ss(0,.84,blink);
-                lean(p,nod*5);
-                p.legFL.x+=2; p.legFR.x-=2;
-            }
-        },
+        gait:{lower:1.5,neck:-.8,pillow:5},
     });
     add('munchkin', {
         leg:14, carriage:[.68,1.09,.22,.48,.36],
         fur:'#E7AD6A', skull:[26,21,21], head:.84, ears:pointed(16,35,10,15),
         tail:[47,5.1,3.7], body:low, dim:{eyeR:5.9},
         eye:'#ADDBAC', muzzleColor:cream, chest:cream, socks:cream, tabby:'#B26338', bands:5,
-        length:3, gait:{lower:9,neck:-2,pace:.63,quickSteps:true,bounce:1.1,rock:.083,pillow:2,tilt:.12,fold:.05},
-        motion(p,name,t) {
-            if (!seated(name)) return;
-            // Balance on the haunches with both little mittens tucked in.
-            const peek=bump(t,.19,.185);
-            p.head.y+=7*peek;
-            p.chest.y+=4*peek;
-            for (const side of [-1,1]) {
-                const paw=side>0 ? p.legFL : p.legFR;
-                tuckTo(paw,peek,side*7,18+side*2*sin(4*TAU*t),22);
-                paw.curl=peek;
-            }
-        },
+        length:3, gait:{lower:9,neck:-2,pillow:2,fold:.05},
     });
     add('ragdoll', {
         leg:20.5, carriage:[.21,.86,-.19,.48,.33],
@@ -410,33 +228,14 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
         dim:{eyeW:1.78,eyeR:6.05}, lid:cream, earColor:'#644344', earInner:'#C88789',
         sleepOffset:14, bubble:9,
         muzzleColor:'#FFF9EC', chest:'#FFF9EC', socks:'#FFFDF0', tailColor:'#684644',
-        gait:{plume:true,bounce:1,tilt:-.1,pillow:9,lowTail:.22,swish:.7,fold:.07},
-        motion(p,name,t) {
-            const flop=seated(name) ? bump(t,.21,.205) : name==='lieDown' ? bump(t,.65,.3) : 0;
-            p.head.roll+=.29*flop;
-            p.head.x-=5*flop;
-            p.legFR.z+=9*flop;
-            p.chest.x-=2*flop;
-            p.eyes.open*=1-.47*flop;
-            p.tail.curlSide+=.55*flop;
-        },
+        gait:{plume:true,pillow:9,lowTail:.22,swish:1.34,fold:.07},
     });
     add('bengal', {
         leg:22, carriage:[.42,1.21,.09,.32,.43],
         fur:'#D58B45', skull:[24.5,20,21.8], head:.84, ears:pointed(17,32,9,16,3.6),
         tail:[55,5.2,3.8], body:slim, eye:'#ABDA83', nose:'#9B4B42', muzzleColor:cream,
         chest:'#F6CD92', tabby:'#5D3020', bands:6, length:1.6,
-        gait:{neck:2,sniff:2,bounce:2.3,rock:.045,pillow:4,flick:.32,kick:.6},
-        motion(p,name,t,moving,run) {
-            if (run) bound(p,5*bump(t,.37,.14));
-            if (moving) shoulderRoll(p,TAU*t,.11);
-            const crouch=name==='idle' ? bump(t,.16,.155) : name==='walk' ? .57 : 0;
-            lean(p,8*crouch);
-            if (name==='idle') {
-                p.pelvis.x+=crouch*2.4*sin(TAU*5*t);
-                p.tail.curlSide+=.66*crouch*sin(TAU*5*t-.8);
-            }
-        },
+        gait:{neck:2,sniff:2,pillow:4,kick:.6},
     });
     add('sphynx', {
         leg:21.5, carriage:[.66,1.56,.19,.67,.48],
@@ -444,19 +243,7 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
         tail:[53,3.8,1.65], body:slim, light:pink, eye:'#9BE4DC', nose:'#A8555C',
         sleepOffset:17, bubble:14,
         dim:{eyeAz:.53,eyeR:6.1,eyeTilt:.16,eyeH:.85}, earInner:'#BF6D78',
-        gait:{neck:1.5,bounce:1.7,nod:.08,tilt:.12,rock:.05,pillow:4,flick:.38,fold:.31},
-        motion(p,name,t) {
-            if (seated(name) || name==='idle' || name==='wake') {
-                // The ears pick up a sound just before the head turns.
-                const idle=name==='idle';
-                const listen=idle ? bump(t,.15,.13) : bump(t,.6,.19);
-                p.earL.splay+=.42*(idle ? bump(t,.11,.1) : bump(t,.53,.17));
-                p.earR.pitch-=.43*listen;
-                p.head.yaw+=.31*listen;
-                p.head.z+=4*listen;
-                p.tail.curlSide+=.81*(idle ? bump(t,.21,.15) : bump(t,.73,.18));
-            }
-        },
+        gait:{neck:1.5,pillow:4,fold:.31},
     });
     add('persian', {
         leg:18, carriage:[.04,.79,-.25,.44,.24],
@@ -464,17 +251,7 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
         extra:ruff(22,15.5,12,10.6,-2), tail:[50,6,8,t=>plume(t)+1.6], body:plush, light:cool,
         eye:'#70CEDB', colors:{eyeR:'#FBB951'}, dim:{eyeAz:.52,eyeR:6.1,eyeW:1.73},
         nose:'#CA7D84', muzzleColor:'#FFE1D1', chest:'#FFFDF6', earInner:'#E6A39C',
-        gait:{lower:3,plume:true,bounce:.8,rock:.04,lowTail:.3,swish:.55,pillow:10,tilt:.1},
-        motion(p,name,t) {
-            if (!seated(name) && name!=='idle') return;
-            const doze=name==='sit' ? bump(t,.235,.23) : bump(t,.55,.32);
-            p.eyes.open*=1-ss(.18,.75,doze);
-            lean(p,9*doze);
-            p.head.roll+=.13*doze;
-            p.earL.pitch+=.22*doze;
-            p.earR.pitch+=.22*doze;
-            if (seated(name)) p.tail.curlSide+=1.36*doze;
-        },
+        gait:{lower:3,plume:true,lowTail:.3,swish:.55,pillow:10},
     });
 
     add('jackRussell', {
@@ -484,19 +261,7 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
         earColor:'#9A4728', eye:'#FFD18E', nose:'#20181B',
         muzzle:puff(0,-5,18.5,10,8,10), muzzleColor:'#FFF2DC',
         dim:{eyeEl:.26,eyeAz:.47,spinEl:1.15}, length:1,
-        gait:{lower:4,pace:.88,bounce:3.1,rock:.054,tilt:.19,nod:.05,flick:.37,pillow:3,kick:.58},
-        motion(p,name,t,moving,run) {
-            // A springy takeoff, then the soft ears catch up.
-            const jump=run ? bump(t,.37,.16) : name==='idle' ? bump(t,.15,.095) : 0;
-            bound(p,7*jump);
-            const flap=moving ? sin(TAU*t*2-.75) : jump;
-            p.earL.pitch+=.38*flap;
-            p.earR.pitch+=.38*flap;
-            if (name==='idle' || moving) {
-                p.tail.side+=.33*sin(TAU*t*(moving ? 2 : 6));
-                p.tail.lift+=name==='idle' ? 1.24 : 0;
-            }
-        },
+        gait:{lower:4,pillow:3,kick:.58},
     });
     const alert = pointed(23,37,10,18,3.4,.8);
     const bent = ear([[25,21,11,4.3,3.4,4],[23,26,4,6,6,6],[18,15,0,9.9,9,8]],.74);
@@ -508,17 +273,7 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
         light:cool, eye:'#F1B75B', colors:{eyeL:'#8FD5ED'}, lid:cream, nose:'#1C1821',
         muzzle:puff(0,-5,19,10.6,8.4,10.8), muzzleColor:'#FFF8E8', chest:'#FFF8E8', socks:'#FFF8E8',
         dim:{eyeEl:.23,eyeAz:.49,spinEl:1.18}, length:2,
-        gait:{neck:2,bounce:2.2,tilt:-.23,rock:.043,swish:.55,lowTail:.55,pillow:3,fold:.27},
-        motion(p,name,t,moving,run) {
-            // Sink onto the forelegs with the ears cocked at the target.
-            const focus=moving ? (run ? .42 : .86) : name==='idle' ? bump(t,.16,.155) : 0;
-            lean(p,11*focus);
-            p.head.pitch-=.21*focus;
-            p.earL.pitch-=.33*focus;
-            p.earR.splay+=.26*focus;
-            p.tail.lift-=.22*focus;
-            if (seated(name)) p.head.roll+=.29*bump(t,.18,.16);
-        },
+        gait:{neck:2,swish:1.15,lowTail:.55,pillow:3,fold:.27},
     });
     add('spitz', {
         leg:18.5,
@@ -526,28 +281,7 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
         ears:pointed(19,36,10,16,3.6,.54), extra:ruff(20.5,14,11,9,-4),
         tail:[51,6,8,plume], tip:cream, body:plush, eye:'#FFE6AC', nose:'#2A1E22',
         muzzle:puff(0,-5.4,19,9.6,7.8,8.6), muzzleColor:cream, chest:cream, socks:cream,
-        dim:{eyeEl:.21,eyeAz:.5,spinEl:1.15}, gait:{lower:2,bounce:2.6,rock:.08,pillow:5,swish:.36},
-        motion(p,name,t,moving) {
-            if (moving) {
-                for (const arm of [p.legFL,p.legFR]) {
-                    arm.y*=1.32;
-                    arm.curl+=.17*ss(0,10,arm.y);
-                }
-            } else if (seated(name)) {
-                const perk=bump(t,.13,.1)+.69*bump(t,.27,.105);
-                p.head.y+=4*perk;
-                p.chest.y+=3*perk;
-                p.legFL.y+=13*perk;
-            }
-        },
-        adapt(p) {
-            const curl=ss(20,38,p.head.y)*articulation(p);
-            p.tail.curlUp=mix(p.tail.curlUp,3.65+.17*sin(p.tail.curlSide),curl);
-            p.tail.side=mix(p.tail.side,-.41+.23*sin(p.tail.side),curl);
-            p.tail.lift=mix(p.tail.lift,.48+.15*sin(p.tail.lift),curl);
-            p.tail.curlSide=p.tail.curlSide*(1-.65*curl)-1.75*toppling(p);
-            return p;
-        },
+        dim:{eyeEl:.21,eyeAz:.5,spinEl:1.15}, gait:{lower:2,pillow:5,swish:.36},
     });
     add('possum', {
         leg:16.5, carriage:[-.48,.86,-.37,.62,.43],
@@ -555,22 +289,7 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
         body:low, tail:[59,5.2,1.9], earColor:slate, earInner:'#EEA199', tailColor:'#F19D96',
         nose:'#D66A75', muzzle:puff(0,-6,21,7.8,6.8,11), muzzleColor:'#FFF0D9', chest:cream,
         eye:'#FEF7EE', lid:cream, socks:'#F6B1A4', light:cool, dim:{eyeAz:.52,eyeEl:.19,spinEl:1.14},
-        gait:{lower:6,neck:-3,lowTail:.88,pace:.78,rock:.09,sniff:4,wave:.36,nod:.09,pillow:6,fold:.02},
-        motion(p,name,t,moving) {
-            if (seated(name) || name==='sleep') p.tail.curlSide+=.6*sin(t*TAU);
-            if (moving || name==='idle' || seated(name)) {
-                const sniff=sin(TAU*(moving ? 2 : 6)*t);
-                p.head.pitch+=.088*sniff;
-                p.head.z+=1.32*sniff;
-                p.tail.curlUp+=.17*sin(t*TAU);
-            }
-            if (name==='spinFall') {
-                const still=ss(.6,.68,t)*(1-ss(.8,.86,t));
-                p.eyes.open*=1-still;
-                p.earL.splay+=.45*still;
-                p.earR.splay+=.45*still;
-            }
-        },
+        gait:{lower:6,neck:-3,lowTail:.88,sniff:4,pillow:6,fold:.02},
     });
     add('otter', {
         leg:16, carriage:[-.36,.18,-.34,.13,.28],
@@ -578,23 +297,8 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
         body:low, tail:[47,10,2.7], length:4.6, lid:slate, nose:'#3B2424', earInner:'#543333',
         muzzle:puff(0,-5,19,12.5,8.6,6.5), muzzleColor:'#F9DCB2', chest:'#F4D6A6', socks:'#55342B',
         dim:{eyeEl:.19,eyeR:5.1,eyeAz:.54}, extra:cheeks(17,-6,10.2),
-        gait:{lower:6,neck:-3,sniff:4,bounce:2,pace:.8,nod:.05,pillow:6,height:4,fold:-.14,kick:.36},
+        gait:{lower:6,neck:-3,sniff:4,pillow:6,height:4,fold:-.14,kick:.36},
         adapt:trailingTail,
-        motion(p,name,t,moving) {
-            // Fold the forepaws together against the bib at rest.
-            const hold=ss(9,21,p.chest.y-p.pelvis.y)*(1-ss(6,20,max(p.legFL.y,p.legFR.y)));
-            const rub=seated(name) ? bump(t,.17,.165) : 0;
-            for (const paw of [p.legFL,p.legFR]) {
-                paw.y+=hold*(16+.9*sin(2*TAU*t))+rub*(16+3*cos(TAU*t*6));
-                paw.x*=1-.42*hold;
-                paw.z+=hold*4+rub*6;
-            }
-            p.eyes.happy+=rub*(1-p.eyes.happy);
-            if (moving) {
-                p.pelvis.x+=2*sin(TAU*t);
-                p.chest.x-=2*sin(TAU*t);
-            }
-        },
     });
     add('capybara', {
         leg:17.5,
@@ -603,20 +307,7 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
         muzzle:puff(0,-4.4,18.6,16.9,13,15.7), muzzleColor:'#83563D', nose:'#3D2620',
         eye:'#F4D497', dim:{eyeAz:.72,eyeR:4.85,eyeEl:.31,eyeH:.8,eyeW:1.24,spinEl:1.1},
         earColor:'#885339', earInner:'#543125', socks:'#774737',
-        gait:{lower:5,neck:-4,pace:.71,swish:0,bounce:.68,rock:.07,pillow:8,nod:.04,tilt:.09,kick:.29},
-        motion(p,name,t,moving) {
-            if (moving) {
-                p.pelvis.y=mix(p.pelvis.y,27,.45);
-                p.chest.y=mix(p.chest.y,29,.52);
-                p.head.y=mix(p.head.y,48,.53);
-            }
-            if (name==='idle' || seated(name)) {
-                const relax=name==='sit' ? bump(t,.22,.215) : bump(t,.59,.32);
-                lean(p,5*relax);
-                p.eyes.open*=1-ss(.24,.8,relax);
-                p.earR.pitch+=.31*bump(t,name==='sit' ? .27 : .84,.074);
-            }
-        },
+        gait:{lower:5,neck:-4,swish:0,pillow:8,kick:.29},
     });
     add('giantPanda', {
         leg:18.5,
@@ -626,21 +317,7 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
             front:[10,8.5],paw:7,foot:[5.4,7.8,7]},
         nose:slate, eye:'#FFFAEE', lid:cream, dim:{eyeR:5.05,eyeEl:.13,eyeAz:.46},
         muzzleColor:'#FFFDF2', socks:slate,
-        gait:{lower:3,pace:.73,bounce:1.8,rock:.125,pillow:9,swish:.25,nod:.04,tilt:.13,fold:-.09,kick:.49},
-        motion(p,name,t,moving) {
-            if (moving) shoulderRoll(p,TAU*t,.17);
-            if (!seated(name)) return;
-            const rock=sin(2*TAU*t);
-            p.head.x+=4*rock;
-            p.chest.x+=3*rock;
-            for (const side of [-1,1]) {
-                const paw=side>0 ? p.legFL : p.legFR;
-                Object.assign(paw,{x:side*12,y:12+side*4*rock,z:21,curl:.81});
-                const heel=side>0 ? p.legBL : p.legBR;
-                heel.x=side*20;
-                heel.z=14;
-            }
-        },
+        gait:{lower:3,pillow:9,swish:.25,fold:-.09,kick:.49},
     });
     add('wolf', {
         leg:22, carriage:[-.55,.55,-.35,.31,.24],
@@ -650,16 +327,7 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
         extra:cheeks(20,-5,10.2), eye:'#FFD363', light:cool, earInner:'#545061', nose:'#1D1B24',
         muzzle:puff(0,-5,21,9.6,8,12), muzzleColor:'#F5F2E7', chest:'#F5F2E7', socks:'#D4D9DF',
         dim:{eyeAz:.47,eyeEl:.23,eyeTilt:-.13,eyeR:5.25,spinEl:1.2},
-        gait:{neck:1,lowTail:.72,swish:.58,bounce:1.4,sniff:2,nod:.045,pillow:4,kick:.52},
-        motion(p,name,t,moving) {
-            if (moving) lean(p,4);
-            if (seated(name)) {
-                const listen=bump(t,.19,.18);
-                p.earR.pitch-=.46*listen;
-                p.head.yaw-=.39*listen;
-            }
-            p.tail.side*=.72;
-        },
+        gait:{neck:1,lowTail:.72,swish:1.13,sniff:2,pillow:4,kick:.52},
         adapt(p) {
             // Volume changes also overlay a howl onto the live gait.
             p.head.pitch-=.28*p.fx.meow;
@@ -673,17 +341,7 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
         ears:round(23,22,8,4), earInner:'#6C3226', body:stocky, tail:[54,3,5,knot], tip:'#753720',
         extra:ruff(29,26,15,11.2,-5), nose:'#512423', eye:'#FFF4CE',
         muzzleColor:'#FFE0A4', chest:'#FFDB9F', dim:{eyeEl:.18,eyeAz:.48,eyeR:5.85},
-        gait:{lowTail:.37,bounce:1.15,rock:.055,swish:.68,pillow:10,tilt:.12,fold:.35},
-        motion(p,name,t,moving) {
-            if (moving) {
-                p.head.y+=3;
-                shoulderRoll(p,TAU*t,.09);
-            }
-            const toss=name==='wake' ? bump(t,.74,.2) : name==='idle' ? bump(t,.16,.155) : 0;
-            p.head.roll+=.22*toss*sin(5*TAU*t);
-            p.head.y+=4*toss;
-            p.tail.curlSide+=.45*toss;
-        },
+        gait:{lowTail:.37,swish:.68,pillow:10,fold:.35},
         sleepOffset:14, bubble:8,
     });
     add('tiger', {
@@ -693,19 +351,7 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
         extra:cheeks(19,-5,11.5), eye:'#FFEAB0', tail:[52,5.8,4.2], nose:'#9E4A43',
         muzzleColor:'#FFF4D8', chest:'#FFF4D8', tabby:'#392024', bands:6,
         dim:{eyeEl:.16,eyeAz:.48,eyeR:5.8}, length:1.2,
-        gait:{lowTail:.26,bounce:2,rock:.044,sniff:1.6,tilt:-.09,pillow:6,kick:.55},
-        motion(p,name,t,moving,run) {
-            if (moving) {
-                shoulderRoll(p,TAU*t,.155);
-                lean(p,run ? 3 : 7);
-                p.head.pitch-=.09;
-            }
-            if (name==='idle' || seated(name)) {
-                p.tail.wave+=.58*(name==='idle' ? bump(t,.15,.145) : bump(t,.54,.33));
-                p.tail.phase=TAU*t*4;
-                p.head.yaw-=.31*bump(t,name==='idle' ? .2 : .72,.19);
-            }
-        },
+        gait:{lowTail:.26,sniff:1.6,pillow:6,kick:.55},
     });
 
     // Alternate anatomies plug into the same signed distance field. Part IDs
@@ -735,7 +381,7 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
     // reach up. Retain the lateral tail wave, ground curl and aerial roll.
     function trailingTail(p) {
         const tail=p.tail;
-        const grounded=articulation(p)*tail.ground;
+        const grounded=articulation(p)*tail.ground*(1-clamp(p.fx.purr));
         tail.lift=mix(tail.lift,-.39+.09*sin(tail.lift),grounded);
         tail.curlUp=mix(tail.curlUp,.18+.14*sin(tail.curlUp),grounded);
         return p;
@@ -749,10 +395,21 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
             const w=penguin ? 20 : 19.8;
             const r=penguin ? [w,25,18.4] : [w,18.8,23];
             const body=local(center,r);
+            const slide=p.slide || 0;
+            if (slide) {
+                // Pitch the actual ellipsoid and its white bib together.
+                // The beak and gaze stay level as the belly takes the load.
+                const a=1.48*slide, c=cos(a), s=sin(a);
+                body.axes=[body.axes[0],t.dir(m,t.V(0,c,s)),t.dir(m,t.V(0,-s,c))];
+            }
             m.belly=body;
             m.flippers={};
             group(t.BODY,body,local(p.chest,[16,17,15]));
-            const tail=t.add(center,t.V(0,penguin ? -9 : 4,penguin ? -17 : -22));
+            // Short feathers balance the wing stroke without borrowing a
+            // mammal's flexible tail. The belly slide still folds them back.
+            const fan=clamp(p.fx.purr)*(1-slide);
+            const tail=t.add(center,t.V(p.tail.side*fan*(penguin ? 3 : 6),
+                (penguin ? -9+15*slide : 4)+fan*p.tail.lift*7,penguin ? -17-6*slide : -22));
             group(t.TAIL,local(t.lerpV(center,tail,.57),[11,8,10]),local(tail,[6.2,5.4,6]));
             const gap=3.5*p.mouth.open;
             group(t.SKULL,cranial(0,beak.y+gap*.48,beak.z,beak.r));
@@ -762,7 +419,7 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
             for(const side of [-1,1]) {
                 const {front,rear,foot,arm}=sideParts(side);
                 const forward=ss(13,34,arm.z);
-                const start=t.add(center,t.V(side*(16-3*forward),7-5*forward,8*forward));
+                const start=t.add(center,t.V(side*(16-3*forward),7-5*forward-6*slide,8*forward+7*slide));
                 const wrist=contact(m,p,arm,4);
                 const elbow=t.lerpV(start,wrist,.46);
                 elbow.x+=side*4.4;
@@ -771,14 +428,16 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
                     local(elbow,[5.76,7.3,8.8]),local(t.lerpV(elbow,wrist,.46),[4.8,6.1,6.8]),
                     local(wrist,penguin ? [3.9,4.6,4.6] : [4,4.7,6]));
                 const heel=contact(m,p,t.add(foot,t.V(0,3.6,0)),3.6);
-                const ankle=t.add(center,t.V(side*8,-11,1));
+                const ankle=t.add(center,t.V(side*8,-11+9*slide,1-16*slide));
                 group(rear,local(ankle,[4,4,4]),local(t.lerpV(ankle,heel,.53),[3.65,3.6,4]),
                     local(heel,[5,3.4,5]));
-                const web=t.add(heel,t.V(side*1.2,0,5));
-                m.flippers[side]={heel,web};
+                const angle=slide*2.72, up=sin(angle), fore=cos(angle);
+                const web=t.add(heel,t.V(side*1.2,up*5,fore*5));
+                m.flippers[side]={heel,web,up,fore};
                 group(rear,local(heel,[4.9,3.2,5]),local(web,[7.3,3.05,5.4]));
                 for (const j of [-1,0,1]) {
-                    const tip=t.add(heel,t.V(side*2+j*6,0,13.6-abs(j)*2.3));
+                    const length=13.6-abs(j)*2.3;
+                    const tip=t.add(heel,t.V(side*2+j*6,length*up,length*fore));
                     group(rear,local(web,[4,3.2,4]),local(tip,[2.54,2.75,3.1]));
                 }
             }
@@ -786,7 +445,7 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
         };
         function motion(p,name,t,moving,run) {
             const phase=t*TAU, stride=sin(phase), step=cos(phase);
-            const sit=sitting(p), rest=curled(p), flutter=p.fx.hearts || p.fx.meow;
+            const sit=sitting(p), rest=curled(p);
             const tilt=(penguin ? .145 : .094)*stride;
             if (moving) {
                 p.head.roll+=tilt;
@@ -809,41 +468,20 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
                     foot.x=side*(9+1.4*sit);
                     foot.y*=.42;
                 }
-                const flap=name==='wake' ? bump(t,.57,.27)*(.65+.35*cos(phase*6)) : 0;
-                const wing=(moving ? (run ? 1 : .32)*(.5+.5*sin(2*phase)) : 0)+flap
-                    +flutter*(.55+.45*sin(10*phase))+.1*p.spinner.alpha;
+                const wing=(moving ? (run ? 1 : .32)*(.5+.5*sin(2*phase)) : 0)+.1*p.spinner.alpha;
                 const out=20+wing*14, sweep=(moving ? stride*side*7 : 0);
-                const swat=(name.startsWith('paw') || name==='stretch') ?
-                    ss(20,38,arm.z)+ss(9,26,arm.y) : 0;
-                const weight=clamp(swat);
+                const weight=name==='stretch' ? clamp(ss(20,38,arm.z)+ss(9,26,arm.y)) : 0;
                 arm.x=mix(side*out,arm.x,weight);
                 arm.z=mix((penguin ? 4 : -14)+sweep+sit*5,arm.z,weight);
                 arm.y=mix((penguin ? 12 : 19)+wing*14-7*rest-3*sit,arm.y,weight);
             }
-            if (name==='idle' || name==='sit') {
-                const lift=bump(t,.16,.15);
-                if (penguin) {
-                    // Balance over the planted foot and wave a single flipper.
-                    const wave=sin(phase*7);
-                    p.head.roll-=.18*lift;
-                    p.chest.x-=2*lift;
-                    p.legFL.x+=(19+4*wave)*lift;
-                    p.legFL.y+=(34-5*wave)*lift;
-                    p.legFL.z-=6*lift;
-                } else {
-                    // Turn the bill towards one wing and preen twice.
-                    const peck=bump(t,.14,.052)+bump(t,.225,.051);
-                    p.head.yaw+=(name==='sit' ? .24 : 1.05)*lift;
-                    p.head.pitch+=.32*lift+.24*peck;
-                    p.head.y-=5*lift+2*peck;
-                    p.eyes.open*=1-.95*peck;
-                    p.legFL.z+=(name==='sit' ? 16 : 21)*lift;
-                    p.legFL.y+=(name==='sit' ? 8 : 14)*lift;
-                }
-            }
         }
         function adapt(p) {
             const sit=sitting(p), rest=curled(p), upright=articulation(p);
+            // Keep the pitch independent of the foot solver. During the
+            // first sliding kick it may still be planting a walking foot.
+            const slide=penguin ? upright*clamp(p.chest.slide) : 0;
+            p.slide=slide;
             p.pelvis.z=mix(p.pelvis.z,-5+sit*3,upright);
             p.chest.z=mix(p.chest.z,penguin ? 2 : 4,upright);
             p.pelvis.y=mix(p.pelvis.y,(penguin ? 25 : 21)-sit*5-rest*8+.22*(p.pelvis.y-25),upright);
@@ -851,9 +489,17 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
             p.head.y+=((penguin ? 6 : 0)-sit*13+rest*15)*upright;
             p.head.z-=upright*((penguin ? 14 : 8)-sit*8-rest*12);
             p.head.pitch-=rest*.15;
+            if (slide) {
+                p.pelvis.z-=6*slide;
+                p.chest.z+=11*slide;
+                p.pelvis.y=mix(p.pelvis.y,18,slide);
+                p.chest.y=mix(p.chest.y,21,slide);
+                p.head.y-=9*slide;
+                p.head.z+=9*slide;
+            }
             // Lean from the hips before a tap. The controller's target can
             // be a full cat-length ahead when carrying the ball.
-            const reach=upright*ss(21,40,max(p.legFL.z,p.legFR.z));
+            const reach=upright*clamp(p.chest.reach);
             p.pelvis.z+=10*reach;
             p.chest.z+=17*reach;
             p.head.z+=9*reach;
@@ -873,13 +519,12 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
                 tuckTo(foot,roll,x+side*9,y-16,z-6);
                 arm.y=max(arm.y,3.5*(1-fall)+fall*(y-17));
                 cap(arm,x+side*(16-3*reach),y+7-5*reach,z+8*reach,penguin ? 31 : 29);
-                cap(foot,x+side*8,y-11,z+1,penguin ? 23 : 20,upright);
+                cap(foot,x+side*8,y-11+9*slide,z+1-16*slide,penguin ? 23 : 20,upright);
             }
             return p;
         }
         return {motion,adapt,form,muzzle:beak,ears:tucked,tail:[4,1,1],body:stocky,
-            gait:{swish:0,bounce:penguin ? 2.8 : 3.2,nod:.06,tilt:penguin ? .14 : -.13,
-                raise:penguin ? 51 : 46,narrow:.09},
+            gait:{swish:0},
             dim:{eyeEl:.14,eyeAz:.53,eyeR:5.6,spinEl:1.12}};
     }
     add('duck',{...bird(false),fur:'#FFD14F',skull:[25.5,22,22.6],head:.92,word:'QUACK',
@@ -927,21 +572,16 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
     }
 
     function frogMotion(p,name,t,moving,run) {
-        if (name==='idle' || name==='sit' || name==='meow') {
-            // A short double gulp lifts the chin above the forefeet.
-            const gulp=bump(t,.12,.08)+.76*bump(t,.26,.09);
-            p.head.pitch-=.24*gulp;
-            p.head.y+=3.4*gulp;
-            p.chest.y+=2.5*gulp;
-        }
         if (!moving) return;
-        const cycle=t*(run ? 1 : 2)%1;
-        const air=clamp((cycle-.16)/.63), spring=sin(PI*air);
-        const h=spring*spring, launch=sin(TAU*air);
+        // Walking and running share the same takeoff and landing beats.
+        // A single compression across the loop seam lets the frog absorb
+        // the landing before pushing off, even at desktop chase speed.
+        const air=clamp((t-.16)/.63), spring=sin(PI*air);
+        const h=spring*spring, launch=sin(TAU*air)*spring;
         const height=h*(run ? 16 : 7);
         p.root.y=height;
-        const crouch=bump(cycle,.095,.095)+.72*bump(cycle,.87,.115);
-        p.root.squash=.96+.12*h-.12*crouch;
+        const crouch=bump(t>.5 ? t-1 : t,.068,.246)*(run ? 1 : .67);
+        p.root.squash=.97+(run ? .11 : .065)*h-.094*crouch;
         p.shadow.scale=1-height*.014;
         p.shadow.alpha=1-height*.022;
         p.pelvis.y=26+4*h-3*crouch; p.pelvis.z=-10;
@@ -950,7 +590,8 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
         p.head.pitch-=.18*launch;
         for(const side of [-1,1]){
             const front=side===1 ? p.legFL : p.legFR, rear=side===1 ? p.legBL : p.legBR;
-            Object.assign(front,{x:side*(12+3*h),y:h*4,z:18+10*h-3*launch});
+            const brace=ss(.51,.73,t);
+            Object.assign(front,{x:side*(12+3*h),y:h*4-(4*h+height)*brace,z:18+10*h-3*launch});
             Object.assign(rear,{x:side*(19-5*h),y:h*3,z:-8-21*h-5*launch});
         }
     }
@@ -960,7 +601,7 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
         const upright=articulation(p);
         // The low swimmer follows its hands along the ground. A jumping
         // frog, by contrast, keeps its haunches high until it lands.
-        const reach=upright*ss(30,42,max(p.legFL.z,p.legFR.z))*ss(0,6,pelvis.y-chest.y);
+        const reach=upright*clamp(chest.reach);
         chest.z+=reach*(frog ? 6 : 9);
         head.z+=reach*(frog ? 1 : -2);
         pelvis.y=mix(pelvis.y,min(pelvis.y,frog ? 21 : 17),upright);
@@ -968,8 +609,9 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
         if (!frog) {
             const tail=p.tail;
             head.y+=6*reach;
-            tail.lift=mix(-.27+.04*sin(tail.lift),tail.lift,roll);
-            tail.curlUp=mix(.12+.07*sin(tail.curlUp),tail.curlUp,roll);
+            const free=max(roll,clamp(p.fx.purr));
+            tail.lift=mix(-.27+.04*sin(tail.lift),tail.lift,free);
+            tail.curlUp=mix(.12+.07*sin(tail.curlUp),tail.curlUp,free);
             tail.side*=1-.38*ss(.5,2,abs(tail.side));
             tail.curlSide*=1-.43*ss(.6,2.3,abs(tail.curlSide));
         }
@@ -1051,7 +693,7 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
         word:'RIBBIT',eye:'#FFF3B4',lid:'#1E3825',form:amphibian(true),
         ears:round(15.4,12,11.7,8),raisedEyes:true,
         light:{...warm,shade:[116,164,107],glow:[219,255,175]},
-        gait:{lower:10,neck:-7,height:-5,swish:0,nod:.07,pillow:5,raise:35,narrow:.21,forward:22},
+        gait:{lower:10,neck:-7,height:-5,swish:0,pillow:5},
         motion:frogMotion,adapt:p=>amphibianPose(p,true),
     });
     add('axolotl',{
@@ -1059,17 +701,12 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
         word:'PEEP',eye:'#FFF7F4',pupil:'#401C3D',lid:'#682047',form:amphibian(false),light:pink,
         ears:ear([[44,4,-8,4,4,4],[20,2,-2,5,5,4]]),dim:{eyeAz:.61,eyeEl:.08,eyeR:4.8},
         adapt:p=>amphibianPose(p,false),
-        length:2,gait:{lower:12,neck:-10,height:-7,swish:.75,sniff:3.2,
-            pace:.72,bounce:1.4,nod:.049,pillow:4,flick:.26,raise:30,narrow:.28,forward:24},
+        length:2,gait:{lower:12,neck:-10,height:-7,swish:.75,sniff:3.2,pillow:4},
         motion(p,name,t,moving) {
             const w=TAU*t*(moving ? 1 : 2);
-            const fan=(name==='idle'||name==='sit'||name==='wake') ? bump(t,.15,.13) : 0;
-            p.earL.pitch+=.32*sin(w)+.63*fan;
-            p.earR.pitch+=.32*sin(w-.55)+.48*fan;
-            p.earL.splay+=.45*fan;
-            p.earR.splay+=.45*fan;
-            p.head.roll+=.14*fan;
-            p.head.pitch-=.15*fan;
+            const drift=moving ? .32 : .123;
+            p.earL.pitch+=drift*sin(w);
+            p.earR.pitch+=drift*sin(w-.55);
             // One travelling wave follows the spine into the fin. Use an
             // absolute phase because the inherited run winds backwards.
             p.tail.phase=w;
@@ -1140,31 +777,22 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
         fur:'#F77A53',skull:[19.6,12.3,14.3],head:.91,tail:[6,2,1],body:low,word:'PEEP',
         raisedEyes:true,eye:'#FFF4DB',nose:'#55262A',form:hermit,scale:.98,sleepOffset:17,
         ears:ear([[11,18,7,7.5,7.5,7.5],[9,5,5,3,3,3]],.46),
-        gait:{lower:12,neck:-12,swish:0,height:-10,bounce:1.1,rock:.083,pillow:2,
-            raise:29,narrow:.11,forward:26},
+        gait:{lower:12,neck:-12,swish:0,height:-10,pillow:2},
         motion(p,name,t,moving,run) {
             const beat=TAU*t*(moving ? 2 : 1);
             const tuck=curled(p);
-            // Peek over the pincers, then uncurl the larger claw first.
-            const shy=(name==='idle'||name==='sit') ? bump(t,.13,.12) : 0;
-            p.head.y-=4*shy;
-            p.head.pitch+=.21*shy;
             for(const side of [-1,1]) {
                 const arm=side>0 ? p.legFL : p.legFR, foot=side>0 ? p.legBL : p.legBR;
                 const eye=side>0 ? p.earL : p.earR;
                 const swing=side*sin(beat);
-                const reach=(name.startsWith('paw') || name==='stretch') ?
-                    clamp(ss(20,39,arm.z)+ss(8,24,arm.y)) : 0;
+                const reach=name==='stretch' ? clamp(ss(20,39,arm.z)+ss(8,24,arm.y)) : 0;
                 const blend=articulation(p)*(1-reach);
                 arm.x=mix(arm.x,side*(30+1.8*cos(beat)-tuck*7),blend);
-                arm.y=mix(arm.y,10+(moving ? 3.5 : 1.4)*swing-tuck*8+p.fx.meow*6,blend);
+                arm.y=mix(arm.y,10+(moving ? 3.5 : 1.4)*swing-tuck*8,blend);
                 arm.z=mix(arm.z,23+(moving ? 3.6 : 1.4)*swing-tuck*4,blend);
-                arm.x-=side*10*shy;
-                arm.y+=2*shy;
-                if (side===1 && (name==='idle'||name==='sit')) arm.y+=10*bump(t,.28,.08);
                 foot.z=mix(foot.z,-17+(moving ? (run ? 10 : 8)*swing : 0),articulation(p));
-                eye.splay+=.26*side*sin(beat*2);
-                eye.pitch+=.21*side*cos(beat);
+                eye.splay+=(moving ? .26 : .081)*side*sin(beat*2);
+                eye.pitch+=(moving ? .21 : .094)*side*cos(beat);
             }
         },
         adapt(p){
@@ -1228,15 +856,14 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
         fur:'#EFB263',skull:[28,21,21.6],head:.91,tail:[5,2,1],body:stocky,word:'PEEP',
         eye:'#FFF5DC',earInner:'#ED9189',nose:'#CB6365',ears:round(22,14,8,6),form:burger,
         muzzleColor:'#FFF1D1',dim:{eyeAz:.48,eyeEl:.05,eyeR:5.53,spinEl:.835,spinR:5.5},
-        gait:{lower:7,neck:-4,height:-8,bounce:2.3,pace:.55,rock:.14,swish:0,pillow:7,tilt:.12,
-            raise:40,narrow:.29,forward:21},
+        gait:{lower:7,neck:-4,height:-8,swish:0,pillow:7},
         adapt(p) {
             const w=articulation(p);
             p.pelvis.z*=1-w*.65;
             p.chest.z*=1-w*.54;
             p.head.z*=1-w*.52;
             p.head.y+=w*2;
-            const reach=w*ss(27,42,max(p.legFL.z,p.legFR.z))*ss(-2,5,p.pelvis.y-p.chest.y);
+            const reach=w*clamp(p.chest.reach);
             p.pelvis.z+=7*reach;
             p.chest.z+=16*reach;
             p.head.z+=9*reach;
@@ -1258,18 +885,14 @@ function registerPetModels({rig, warm, bubbleLetters, ...drawing}) {
         },
         motion(p,name,t,moving) {
             const hold=ss(7,19,p.chest.y-p.pelvis.y)*(1-ss(5,17,max(p.legFL.y,p.legFR.y)));
-            const nibble=(name==='idle'||name==='sit') ? bump(t,.16,.15) : 0;
-            const chew=cos(t*TAU*10);
-            p.head.pitch+=nibble*(.16+.07*chew);
-            p.head.y-=nibble*(2.5+1.2*chew);
             for(const side of [-1,1]) {
                 const paw=side===1 ? p.legFL : p.legFR;
-                paw.y+=hold*(17+1.4*cos(t*TAU*7));
+                paw.y+=hold*(17+.59*cos(t*TAU*3));
                 paw.x+=side*(3+hold*2);
                 paw.z+=hold*6;
-                tuckTo(paw,nibble,side*9,22-1.7*chew,26);
             }
             if (moving) p.head.roll+=.05*cos(t*TAU);
         },
     });
+    return models;
 }

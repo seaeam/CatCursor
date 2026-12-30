@@ -32,8 +32,7 @@ function createPetVM() {
         OffscreenCanvas: function(w, h) { return createCanvas(w, h); },
         document: {createElement: () => createCanvas(1, 1)},
     });
-    for (const rel of ['macOS/animals.js', 'Resources/yarn.js', 'macOS/Geometry.js',
-        'macOS/PetPatterns.js', 'macOS/PetModels.js', 'macOS/PetPresence.js', 'macOS/Appearance.js']) {
+    for (const rel of require('../scripts/pet-sources.cjs')) {
         let code = fs.readFileSync(path.join(root, rel), 'utf8');
         if (rel === 'macOS/Geometry.js') {
             code = code.replace(/class OffscreenCanvas[\s\S]*$/, '');

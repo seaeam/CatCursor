@@ -7,8 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const mac = vm.createContext({});
-for (const file of ['macOS/animals.js', 'Resources/yarn.js', 'macOS/Geometry.js',
-                    'macOS/PetPatterns.js','macOS/PetModels.js','macOS/PetPresence.js','macOS/Appearance.js'])
+for (const file of require('../scripts/pet-sources.cjs'))
     vm.runInContext(read(file), mac, {filename: file});
 const win = vm.createContext({});
 vm.runInContext(read('dist/native/motion.js'), win);

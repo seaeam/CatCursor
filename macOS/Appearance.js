@@ -89,31 +89,21 @@ const appearance = (() => {
         const tail=model.tail.map(project);
         ctx.save();
         mask(ctx,tools,tools.TAIL,true);
-        for (let i=2;i<tail.length;i++) {
-            if (panda ? i%3!==0 : i<8) continue;
-            const a=tail[i-1], b=tail[i];
-            const angle=Math.atan2(b.y-a.y,b.x-a.x);
-            ctx.save();
-            ctx.translate(b.x,b.y);
-            ctx.rotate(angle);
-            if (panda) {
-                // Rings wrap around the tail with a slight bow across its width.
-                // Shade along the stripe rather than blurring across its edges.
-                const band=ctx.createLinearGradient(0,-9,0,9);
-                band.addColorStop(0,'#E6A266');
-                band.addColorStop(.5,'#F8C48D');
-                band.addColorStop(1,'#E6A266');
-                ctx.fillStyle=shaded ? band : '#F4B87D';
-                ctx.beginPath();
-                ctx.moveTo(-2,-10);
-                ctx.quadraticCurveTo(-4,0,-2,10);
-                ctx.lineTo(3,10);
-                ctx.quadraticCurveTo(1,0,3,-10);
-                ctx.fill();
-            } else {
-                patch(ctx,0,0,8,14,'#FFF2DE',0,.4);
+        if (panda) {
+            patterns.rings(ctx,model,tools,tail,4,shaded ? '#F8C48D' : '#F4B87D',shaded && '#E6A266');
+            // Keep the end of the brush legible against the back when
+            // it points towards the camera, including a custom coat.
+            const tip=tail[tail.length-1], r=tools.DIM.tailR1;
+            ctx.globalAlpha*=(shaded ? .43 : .26)*patterns.tipVisibility(tools,tip,r);
+            patch(ctx,tip.x,tip.y,r+.38,r+.38,coat.rim,0,.56);
+        } else {
+            for (let i=8;i<tail.length;i++) {
+                const a=tail[i-1], b=tail[i];
+                ctx.save();
+                ctx.globalAlpha*=patterns.tipVisibility(tools,b,model._.tr(i));
+                patch(ctx,b.x,b.y,8,14,'#FFF2DE',Math.atan2(b.y-a.y,b.x-a.x),.4);
+                ctx.restore();
             }
-            ctx.restore();
         }
         ctx.restore();
 
@@ -128,7 +118,7 @@ const appearance = (() => {
             ctx.save();
             // A continuous coat across the seated thigh and forelegs. The
             // separate cuff gradients below still move with each paw.
-            const seated=tools.smooth(pose.head.y,35,58)*(1-tools.smooth(pose.tail.lift,.1,.55));
+            const seated=tools.smooth(pose.chest.y-pose.pelvis.y,7,18);
             const feetDown=Math.max(pose.legFL.y,pose.legFR.y)<6;
             mask(ctx,tools,tools.BODY,true,panda && shaded ? 4 : panda || feetDown ? 2 : 0);
             ctx.globalAlpha *= visible;
@@ -231,7 +221,9 @@ const appearance = (() => {
             visibility(tools);
             markings(ctx,model,tools,coat,pose);
         }
-        else if (!shaded) return;
+        patterns.pads(ctx,model,pose,tools,{coat},
+            coat.stripe ? '#884334' : wild ? '#E38F7F' : '#ED9DA4',wild);
+        if (!wild && !shaded) return;
         const dark=coat.fur==='#131419';
         if (shaded && coat.stripe) {
             const nose=tools.decal(model,0,-.23)(0,0);
@@ -366,6 +358,9 @@ const appearance = (() => {
         const lift=Math.min(pose.legFL.y,pose.legFR.y);
         const hop=tools.smooth(lift,0,6)*(1-tools.smooth(lift,10,22));
         p.rab.tip += .4*hop*Math.sin(pose.tail.phase);
+        // The original rabbit solver tucks the cotton tail against the
+        // hocks. Let it pop up with the hindquarters during a binky.
+        p.tail.lift+=pose.fx.purr*(1.22+.44*hop);
         rabbit.skull(p,tools);
         return p;
     };
@@ -378,24 +373,7 @@ const appearance = (() => {
             headPull: panda ? .8 : .87,
             body: {pelvis: panda ? [17,21] : [14,18], chest: panda ? [16,17] : [14,16]},
             paint, word: 'HUFF', earRim: false, sleepOffset: panda ? 10 : 4,
-            pose(input, tools) {
-                const p=bubbleLetters({...input,tail:{...input.tail}},tools);
-                // Sweep the thick tail away from the ears in a swat. Bring it
-                // round the forepaws and lower the chin into it while resting.
-                const swat = tools.smooth(Math.max(p.legFL.y,p.legFR.y),10,32);
-                const sleep = (1-tools.smooth(p.head.y,14,30))*tools.smooth(p.tail.curlSide,1,2);
-                const straight = tools.smooth(Math.cos(p.root.yaw),.75,1);
-                const upright = tools.smooth(p.tail.lift,.2,.7);
-                p.tail.side += .52*swat - .8*straight*upright;
-                if (panda) {
-                    p.tail.lift -= .2*tools.smooth(p.tail.lift,.5,1);
-                    p.tail.curlUp -= .15*tools.smooth(p.tail.curlUp,.4,1);
-                    p.tail.side += .24*sleep;
-                    p.tail.curlSide += .08*sleep;
-                    p.head={...p.head,y:p.head.y+26*sleep,z:p.head.z-9*sleep};
-                }
-                return p;
-            },
+            pose:bubbleLetters,
             dim: {skull: panda ? [29, 22, 22] : [26, 20, 22], tailR0: panda ? 9 : 11, tailR1: panda ? 8.2 : 5.8, tailLen: panda ? 52 : 58},
             ...(panda && {ears: side => [0, 1, 2].map(n => ({
                 x: side*(22.5-n), y: 19-n*2, z: 1, hw: 10.5, hh: 10.5, th: 8.8, a: 0, b: 0
@@ -404,34 +382,37 @@ const appearance = (() => {
         });
     }
 
-    // These two pets share the controller's gait, gestures and timing. Project the
-    // feet and head onto a low body with extra legs or jointed claws.
+    // The two low shells have a separate leg and pincer projection.
     for (const [key, fur] of [['crab', '#F15F41'], ['spider', '#302542']]) {
         rig.addAnimal(key, {pose: bubbleLetters, word: 'PEEP', coats: {[key]: {fur}}});
     }
-    // Keep the controller's world-space heading and paw targets intact.
-    // Only turn the neck for side views. A pet running directly away still
-    // shows its back, with no eyes drawn through its ears or skull.
+    // The controller may change its label midway through a pose (calling
+    // while running, for example). Turn the neck from the blended angles,
+    // so that a new input never moves the head a second time in one frame.
     function visiblePose(pose, state) {
-        const smooth=(a,b,t)=>{
-            const k=Math.max(0,Math.min(1,(t-a)/(b-a)));
-            return k*k*(3-2*k);
-        };
+        const {ss}=CatClips.tools;
         if (state==='spinFall' && pose.eyes.dizzy>0) {
-            // The clip turns three times. Remove only the incoming bearing
-            // during the landing, preserving the roll, recoil and recovery.
+            // Each animal spins and lands at its own angle. Remove only
+            // the incoming bearing when showing the dazed expression.
             const phase=pose.eyes.phase/(6*Math.PI);
-            const weight=smooth(.4,.59,phase)*(1-smooth(.815,.9,phase));
-            if (!weight) return pose;
-            const spin=CatClips.clips.spinFall.pose(phase,0).root.yaw;
-            const offset=pose.root.yaw-spin;
-            const bearing=offset-2*Math.PI*Math.floor((offset+Math.PI-1e-6)/(2*Math.PI));
-            const yaw=pose.root.yaw-weight*(bearing-.22*Math.sin(bearing));
-            return {...pose,root:{...pose.root,yaw}};
+            const weight=ss(.4,.59,phase)*(1-ss(.815,.9,phase));
+            if (weight) {
+                const spin=CatClips.clips.spinFall.pose(phase,0).root.yaw;
+                const offset=pose.root.yaw-spin;
+                const bearing=offset-2*Math.PI*Math.floor((offset+Math.PI-1e-6)/(2*Math.PI));
+                const yaw=pose.root.yaw-weight*(bearing-.22*Math.sin(bearing));
+                pose={...pose,root:{...pose.root,yaw}};
+            }
         }
-        if (!['walk','run','idle','stretch','pawLeft','pawRight','pawBoth','loading'].includes(state)) return pose;
-        const heading=pose.root.yaw+pose.head.yaw;
-        const turn=.50*Math.sin(heading)*smooth(.18,.96,1-Math.cos(heading));
+        const upright=(1-ss(0,19,pose.root.pivotY))*(1-pose.eyes.dizzy);
+        if (!upright) return pose;
+        // Compensate for the viewing angle, leaving an intentional head
+        // turn (sniffing, watching or listening) free to move both ways.
+        const heading=pose.root.yaw;
+        const seated=(1-ss(15,24,pose.pelvis.y))*ss(6,16,pose.chest.y-pose.pelvis.y);
+        const side=ss(.18,.96,1-Math.cos(heading));
+        const turn=upright*Math.sin(heading)*(.50*side+(.66-.50*side)*seated);
+        if (!turn) return pose;
         if (rig.coat==='crab' || rig.coat==='spider') {
             return {...pose,root:{...pose.root,yaw:pose.root.yaw-turn}};
         }
@@ -466,7 +447,8 @@ const appearance = (() => {
             }
             // Orbit above the raised paws instead of across the muzzle.
             const stars=pose.fx.stars>.01;
-            rig.draw(ctx, pose, {...options, shadow:false,light:shaded,fx:!stars,
+            // Reuse the solved joints. The rig paints the spinner on the forehead.
+            rig.draw(ctx, pose, {...options, model:m,shadow:false,light:shaded,fx:!stars,
                 rim:!['panda','fox'].includes(rig.coat) && (!shaded || ctx.pixelRatio>3)});
             if (stars) {
                 ctx.save();
@@ -480,12 +462,21 @@ const appearance = (() => {
         }
         const crab = rig.coat === 'crab';
         const retreat = options.retreat || 0;
-        const tuck = CatClips.tools.ss(.06,.77,retreat);
+        const {ss}=CatClips.tools;
+        const rest=(1-ss(16,36,pose.head.y))*(1-pose.eyes.dizzy);
+        const roll=ss(0,20,pose.root.pivotY);
+        const inverted=ss(1.32,2.3,Math.abs(pose.root.roll))*pose.eyes.dizzy;
+        const tilt=pose.root.roll-pose.root.pitch+pose.head.roll*(crab ? .32 : .43);
+        // Pull the claws in as the shell tips onto an edge. A spider
+        // gathers all eight legs underneath, then opens out to land.
+        const edge=Math.sin(tilt), over=.5-.5*Math.cos(tilt);
+        const fold=crab ? .4+.38*edge*edge+.2*over : .31+.66*over;
+        const tuck=Math.max(ss(.06,.77,retreat),.81*rest*(1-roll),roll*fold,.16*inverted);
         const ink = '#25172C', white = '#FFF9F1', fur = coats[rig.coat].fur;
         const h = rig.project(m.head);
         const turn=Math.sin(pose.root.yaw), front=Math.cos(pose.root.yaw);
-        const height=Math.max(12, Math.min(21, -h.y*.39));
-        const lift=Math.max(0,pose.root.y-6);
+        const height=Math.max(12,Math.min(23,pose.chest.y*.25+pose.head.y*.19+2));
+        const lift=Math.max(0,pose.root.y)*.83;
         const eyes=pose.eyes;
         const sideView=turn*turn;
         const faceX=turn*(crab ? 8 : 12)+pose.head.yaw*4;
@@ -496,14 +487,19 @@ const appearance = (() => {
         const depth=u*u*(3-2*u);
         const rear=1-depth;
         const eyeY=crab ? -13-2*rear : -3+front*3-11*rear;
+        // The rotating shell is wider than it is tall. Lift the centre
+        // by the projected radius so the lower edge clears the ground.
+        const clearance=roll*(Math.hypot(16,(crab ? 29 : 28)*edge)-13);
+        const swing=pose.tail.phase, drive=clamp(pose.tail.wave,0,1);
         // Keep the elbow connected to its shoulder in a swat or a tumble.
         // The underlying foot coordinates also contain the body rotation,
         // so take local-space gait offsets before rotating the whole rig.
         const limbs=[-1,1].map(side=>{
             const paw=side>0 ? pose.legFL : pose.legFR;
-            const back=side>0 ? pose.legBL : pose.legBR;
-            return {side, reach:clamp((paw.z-18)/18,0,1), up:clamp(paw.y/32,0,1),
-                stride:clamp((paw.z-back.z-34)/15,-1,1)*clamp(-back.z/8,0,1)};
+            const joint=side>0 ? pose.earL : pose.earR;
+            return {side,reach:ss(18,39,paw.z),up:ss(0,32,paw.y),
+                spread:clamp((paw.x*side-10)*.35,-5,7),grip:joint.splay,
+                stride:drive*side*Math.sin(swing)};
         });
         function line(x,y,kx,ky,tx,ty,width,color) {
             ctx.beginPath();
@@ -522,15 +518,16 @@ const appearance = (() => {
             return color;
         }
         function claw(limb,rim) {
-            const {side,up,reach,stride}=limb;
-            const x=side*(33+reach*6+stride*1.5-12*tuck)*(1-.28*sideView)+turn*6;
-            const y=-6-14*up+turn*side*6;
+            const {side,up,reach,stride,spread,grip}=limb;
+            const brace=roll*side*edge;
+            const x=side*(33+reach*4+stride*2+spread-11*tuck-3*brace)*(1-.28*sideView)+turn*6;
+            const y=-6-15*up+turn*side*6+8*reach+8*tuck;
             line(side*14,5,side*(27-7*sideView),9,x,y, rim ? 15 : 9,rim ? white : fur);
             ctx.save();
             ctx.translate(x,y);
             ctx.scale(side,1);
-            ctx.rotate(.32+.5*up-.12*stride);
-            const gap=5-3.5*reach;
+            ctx.rotate(.32+.51*up-.14*stride+.62*reach-.51*tuck);
+            const gap=clamp(5-4*reach+4*grip-2*brace,.55,8);
             ctx.beginPath();
             ctx.moveTo(-11,2);
             ctx.bezierCurveTo(-15,-8,-8,-17,-5,-16);
@@ -553,28 +550,42 @@ const appearance = (() => {
         ctx.scale(options.scale,options.scale);
         ctx.save();
         ctx.scale(1,.32);
-        ctx.shadow(0,2,47,.21*pose.shadow.alpha);
+        ctx.shadow(0,2,(47-11*tuck)*pose.shadow.scale,.21*pose.shadow.alpha);
         ctx.restore();
         ctx.save();
-        ctx.translate(h.x*.23,-height-lift*.65);
-        ctx.rotate(pose.root.roll-pose.root.pitch);
+        ctx.translate(h.x*.23,-height-lift*.65-clearance);
+        ctx.rotate(tilt);
         const lower=tint(fur,-.19);
         for (const rim of [true,false]) {
             const r=rim ? 2.9 : 0, legColor=rim ? white : lower;
-            for (const {side,stride,up} of limbs) {
-                for (let i=0;i<(crab ? 3 : 4);i++) {
+            for (const {side,stride,up,reach,spread} of limbs) {
+                for (let i=crab ? 2 : 3;i>=0;i--) {
+                    // A diagonal pair supports a jumping spider at each
+                    // transfer. A crab passes a wave down each side.
+                    const beat=swing+(side<0 ? Math.PI : 0)+i*(crab ? 2.0944 : 2.84);
                     const scuttle = crab ? Math.sin(retreat*Math.PI*4)*Math.sin(retreat*Math.PI) : 0;
-                    const phase=(i%2 ? 1 : -1)*(stride+scuttle);
-                    // Spread the feet on both sides even at three-quarter yaw.
-                    const span=crab ? 9+6*i : (20+8*i)*(1-.51*tuck);
-                    const tx=side*(span+phase*1.7)*(1-sideView*.13)+turn*(1.5-i)*1.6;
-                    const ty=height-1-i*1.45-Math.max(0,phase)*4-(crab ? 0 : tuck*(8+i));
+                    const phase=drive*Math.sin(beat)+(i%2 ? 1 : -1)*scuttle;
+                    const airborne=Math.max(0,Math.cos(beat));
+                    const step=airborne*airborne*drive;
+                    const foldLeg=clamp(tuck+roll*edge*((1.5-i)*.095+side*.13),0,1);
+                    const span=crab ? (12+7.7*i)*(1-.32*foldLeg) : (24+7.6*i)*(1-.46*foldLeg);
+                    const lead=!crab && !i;
+                    const reachX=lead ? spread+5*reach+3*up : 0;
+                    const tx=side*(span+reachX)*(1-sideView*.13)+turn*(1.5-i)*1.6+
+                        phase*(crab ? 4.1 : 2.3);
+                    const balance=tx*Math.sin(tilt)*(1-ss(.13,.45,Math.abs(tilt)));
+                    const flutter=inverted*(4+3.5*Math.sin(pose.eyes.phase*2.5+i*2+side));
+                    const ty=height-1-i*1.45-step*(crab ? 4 : 6)-foldLeg*(8+i)-balance+flutter;
                     if (crab) {
                         line(side*9,3,tx+side*4,ty-1,tx,ty,4+r*2,legColor);
                     } else {
-                        const kx=tx+side*(2+phase), ky=-7-i*1.7-up*6+Math.abs(stride)*3;
+                        const kx=tx+side*(2+phase-(lead ? 6*up : 0));
+                        const ky=-7-i*1.7-(lead ? up*14 : up*2)-step*4+Math.abs(stride)*2;
+                        const tipY=ty-(lead ? up*42 : 0);
+                        const color=rim ? white : lead ? '#453253' : fur;
                         line(0,4,kx*.8,ky-3,kx,ky,5.5+2*r,legColor);
-                        line(kx,ky,kx+side*5,ky+7,tx,ty-(!i ? up*16 : 0),5+2*r,rim ? white : fur);
+                        line(kx,ky,kx+side*5,ky+7,tx,tipY,5+2*r,color);
+                        if (lead) spot(ctx,tx,tipY,3.16+r,3.16+r,color);
                     }
                 }
             }
@@ -582,11 +593,14 @@ const appearance = (() => {
                 for (const limb of limbs) claw(limb,rim);
                 spot(ctx,0,1,27-sideView*5+r,14+r,shell(rim,-13,15));
             } else {
-                spot(ctx,-turn*12,-3-front*6,22+r,17+r,shell(rim,-27,8));
+                const abdomen=clamp((pose.pelvis.y-28)*.45,-5,6);
+                spot(ctx,-turn*12+pose.pelvis.x*.44,-3-front*6-abdomen,22+r,17+r,shell(rim,-27,8));
                 spot(ctx,faceX,front*3,19+r,15+r,shell(rim,-15,16));
             }
             for (const side of [-1,1]) {
-                const x=faceX+side*(8-1.35*sideView), y=eyeY;
+                const joint=side>0 ? pose.earL : pose.earR;
+                const stalk=crab ? clamp(joint.pitch*6,-3.5,4.5)*(1-rear) : 0;
+                const x=faceX+side*(8-1.35*sideView), y=eyeY-stalk;
                 if (crab || rear>0 || !rim) {
                     const back = rim ? white : rear ? tint(fur,-.19*rear) : fur;
                     spot(ctx,x,y,6.6+r,7.4+r,back,rim && !crab ? rear : 1);
@@ -600,7 +614,7 @@ const appearance = (() => {
                 ctx.save();
                 ctx.globalAlpha*=depth;
                 if (!crab) spot(ctx,x+side*6,y-5,2,2,ink);
-                const open=clamp(eyes.open,0,1);
+                const open=clamp(eyes.open,0,1)*(1-ss(.25,1,eyes.happy));
                 if (eyes.dizzy>.5) {
                     spot(ctx,x,y,5.5,5.9,white);
                     ctx.beginPath();
@@ -614,11 +628,16 @@ const appearance = (() => {
                     ctx.strokeStyle=ink;
                     ctx.lineWidth=1.25;
                     ctx.stroke();
-                } else if (open<.25 || eyes.happy>.5) {
-                    line(x-3.5,y,x,y+3,x+3.5,y,1.55,crab ? ink : white);
                 } else {
+                    if (open<.2) {
+                        ctx.save();
+                        ctx.globalAlpha*=1-ss(.05,.2,open);
+                        line(x-3.5,y,x,y+3-6*eyes.happy,x+3.5,y,1.55,crab ? ink : white);
+                        ctx.restore();
+                    }
                     const width=.36+.64*depth;
                     const iris=x+turn*3*rear;
+                    ctx.globalAlpha*=ss(0,.095,open);
                     spot(ctx,iris,y,5.3*width,5.9*open,white);
                     const dx=(eyes.focus?.x ?? eyes.lookX)*1.1;
                     const dy=(eyes.focus?.y ?? eyes.lookY)*1.1*open;
@@ -643,7 +662,7 @@ const appearance = (() => {
         }
         // The low shell sits much closer to the ground than the source
         // quadruped. Anchor call bubbles and sleep symbols to its real face.
-        const anchor=height+lift*.65+(pose.fx?.zzz ? 10 : -7);
+        const anchor=height+lift*.65+clearance+(pose.fx?.zzz ? 10 : -7);
         const head={x:h.x*.23+faceX,y:anchor/Math.cos(rig.ELEVATION),z:0};
         const view=options.view?.map((v,i)=>(v-(i%2 ? options.y : options.x))/options.scale);
         rig.drawFx(ctx,pose,{view},Object.assign(Object.create(m),{head}));
@@ -663,7 +682,13 @@ const appearance = (() => {
     // Use the same coat boundaries as the flat sprite sheet. Drawing many
     // nested copies of each leg and tail to simulate light both changes the
     // markings and duplicates the surface lighting pass.
+    const patterns=petPatterns({visibility,mask,spot,eyeRim});
     for (const breed of ['dog','pug','dachshund','golden']) {
+        const paint=rig.ANIMALS[breed].paint;
+        rig.ANIMALS[breed].paint=(c,m,p,t,style)=>{
+            paint(c,m,p,t,style);
+            patterns.pads(c,m,p,t,style,breed==='dog' ? '#613027' : '#7F4436');
+        };
         const spec=rig.LIT[breed].own;
         spec.paint=rig.ANIMALS[breed].paint;
         spec.skull=rig.ANIMALS[breed].skull;
@@ -671,7 +696,8 @@ const appearance = (() => {
     }
     rig.ANIMALS.panda.light=warm;
     rig.ANIMALS.fox.light=warm;
-    registerPetModels({rig, warm, bubbleLetters, visibility, mask, spot, eyeRim});
+    const models = registerPetModels({rig, warm, bubbleLetters, patterns});
+    registerPetMotion(rig, models);
     // At preview scale keep a faint separation between folded paws.
     // On the live cursor the normal map supplies enough contrast on its own.
     const rimColors = Object.fromEntries(Object.entries(coats).map(([key,coat])=>[key,coat.rim]));

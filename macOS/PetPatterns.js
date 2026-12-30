@@ -111,6 +111,50 @@ function petPatterns({visibility,mask,spot,eyeRim}) {
         points.forEach(({x,y},i)=>i ? c.lineTo(x,y) : c.moveTo(x,y));
         c.stroke();
     }
+    // Project a ring across the near half of a round tail. Its width
+    // contracts along the bone, and the front of the ring bows toward
+    // the viewer. The part mask alone cannot hide a stripe behind a tip
+    // when two different parts of the same tail overlap.
+    function rings(c,m,t,points,count,color,edgeColor) {
+        const n=points.length-1, spacing=t.DIM.tailLen/count;
+        for (let i=0;i<count;i++) {
+            const u=(i+.67)*n/count, j=Math.floor(u);
+            const a=points[j], b=points[j+1];
+            const dx=b.x-a.x, dy=b.y-a.y, dz=b.depth-a.depth;
+            const span=hypot(dx,dy), length=hypot(span,dz);
+            if (span<.001) continue;
+            const view=span/length, r=m._.tr(u);
+            const width=spacing*.22*view, bow=-1.65*r*dz/length;
+            const x=t.mix(a.x,b.x,u-j), y=t.mix(a.y,b.y,u-j);
+            const surface=t.mix(a.depth,b.depth,u-j)+r*view;
+            const near=t.depthAt(x+dx*bow*.5/span,y+dy*bow*.5/span,~(1<<t.TAIL));
+            const visible=t.smooth((surface-near)/r,-.66,-.14);
+            if (!visible) continue;
+            c.save();
+            c.translate(x,y);
+            c.rotate(atan2(dy,dx));
+            c.globalAlpha*=visible;
+            if (edgeColor) {
+                const band=c.createLinearGradient(0,-r,0,r);
+                band.addColorStop(0,edgeColor);
+                band.addColorStop(.5,color);
+                band.addColorStop(1,edgeColor);
+                c.fillStyle=band;
+            } else c.fillStyle=color;
+            const edge=r+.65;
+            c.beginPath();
+            c.moveTo(-width,-edge);
+            c.quadraticCurveTo(bow-width,0,-width,edge);
+            c.lineTo(width,edge);
+            c.quadraticCurveTo(bow+width,0,width,-edge);
+            c.fill();
+            c.restore();
+        }
+    }
+    function tipVisibility(t,p,r) {
+        const depth=t.depthAt(p.x,p.y,~(1<<t.TAIL));
+        return t.smooth((p.depth+r-depth)/r,-1.25,-.42);
+    }
     function tail(c,m,t,coat,s) {
         if (s.tailColor) solid(c,s.tailColor);
         if (!s.bands && !s.tip) return;
@@ -120,33 +164,11 @@ function petPatterns({visibility,mask,spot,eyeRim}) {
         // behind its own shaft, e.g. a collie settling down to sleep.
         function tip(i,color) {
             const p=points[i], r=m._.tr(i);
-            const depth=t.depthAt(p.x,p.y,~(1<<t.TAIL));
-            const visible=t.smooth((p.depth+r-depth)/r,-1.25,-.42);
+            const visible=tipVisibility(t,p,r);
             if (visible>0) spot(c,p.x,p.y,r+.85,r+.85,color,visible);
         }
         if (s.bands) {
-            // Project the visible half of each ring. Its width foreshortens
-            // with the bone and the near edge bends towards the viewer.
-            const spacing=t.DIM.tailLen/s.bands;
-            for (let i=0;i<s.bands;i++) {
-                const u=(i+.67)*n/s.bands, j=Math.floor(u);
-                const a=points[j], b=points[j+1];
-                const dx=b.x-a.x, dy=b.y-a.y, dz=b.depth-a.depth;
-                const length=hypot(dx,dy,dz), view=hypot(dx,dy)/length;
-                const r=m._.tr(u)+.65;
-                const width=spacing*.24*view, bow=-1.55*r*dz/length;
-                c.save();
-                c.translate(t.mix(a.x,b.x,u-j),t.mix(a.y,b.y,u-j));
-                c.rotate(atan2(dy,dx));
-                c.fillStyle=s.tabby;
-                c.beginPath();
-                c.moveTo(-width,-r);
-                c.quadraticCurveTo(bow-width,0,-width,r);
-                c.lineTo(width,r);
-                c.quadraticCurveTo(bow+width,0,width,-r);
-                c.fill();
-                c.restore();
-            }
+            rings(c,m,t,points,s.bands,s.tabby);
             tip(n,s.tabby);
         }
         if (s.tip) {
@@ -293,8 +315,8 @@ function petPatterns({visibility,mask,spot,eyeRim}) {
             // Local -Y points from the main pad to the toes. Follow the foot,
             // not the shin, and fade when its long axis points at the camera.
             const size=t.spec.body.paw/5.5;
-            const color=key==='giantPanda' ? '#B68889' : key==='sphynx' ? '#B65B63' :
-                s.dog || key==='tiger' || key==='lion' || key==='bengal' ? '#804C43' : '#DA8586';
+            const color=s.padColor || (key==='giantPanda' ? '#B68889' : key==='sphynx' ? '#B65B63' :
+                s.dog || key==='tiger' || key==='lion' || key==='bengal' ? '#804C43' : '#DA8586');
             c.save();
             c.globalAlpha*=pad*t.smooth(spread,.05,.32);
             c.translate(paw.x,paw.y);
@@ -493,10 +515,10 @@ function petPatterns({visibility,mask,spot,eyeRim}) {
         for(const side of sides) {
             layer(side>0 ? 3 : 4,()=>{
                 solid(c,penguin ? '#FC9A38' : '#F38622');
-                const {heel,web}=m.flippers[side];
+                const {heel,web,up,fore}=m.flippers[side];
                 for(const j of [-1,1]){
-                    const a=t.project(t.at(m,web.x+j*1.3,heel.y+3,web.z));
-                    const b=t.project(t.at(m,heel.x+side*2+j*3,heel.y+2,heel.z+12));
+                    const a=t.project(t.at(m,web.x+j*1.3,web.y+3*fore,web.z-3*up));
+                    const b=t.project(t.at(m,heel.x+side*2+j*3,heel.y+2*fore+12*up,heel.z+12*fore-2*up));
                     const dx=b.x-a.x,dy=b.y-a.y;
                     spot(c,(a.x+b.x)/2,(a.y+b.y)/2,.5*hypot(dx,dy),.61,'#BA5725',.68,atan2(dy,dx));
                 }
@@ -650,6 +672,32 @@ function petPatterns({visibility,mask,spot,eyeRim}) {
         });
     }
 
+    // A single-colour coat can hide a curled paw against the chest. Check
+    // the sole direction through barrel rolls as well as taps and falls.
+    function paintLegs(c,m,p,t,coat,s,visible=true) {
+        const key=coat.animal;
+        const markings=s.socks || key==='tiger' || key==='bengal';
+        const paws=key!=='capybara' && key!=='otter' && key!=='possum';
+        const front=paws ? t.smooth(cos(p.root.yaw),.12,.78) : 0;
+        let up=paws ? p.eyes.dizzy*t.smooth(abs(p.root.roll),1.7,2.5) : 0;
+        if (paws && p.root.pivotY>0) {
+            const sole=t.project(t.dir(m,t.V(0,-1,0))).depth;
+            up=max(up,t.smooth(p.root.pivotY,0,18)*t.smooth(sole,.08,.43));
+        }
+        if (!markings && !up && (!front || max(p.legFL.y,p.legFR.y)<=24)) return;
+        if (!visible) visibility(t);
+        for (let i=0;i<4;i++) {
+            const opacity=max(up,i<2 ? front*t.smooth(p[legs[i]].y,24,39) : 0);
+            if (!markings && !opacity) continue;
+            c.save();
+            mask(c,t,i+1,true);
+            limb(c,m,t,coat,s,i,opacity);
+            c.restore();
+        }
+    }
+    function pads(c,m,p,t,{coat},color,visible=false) {
+        paintLegs(c,m,p,t,coat,{padColor:color},visible);
+    }
     function paint(c,m,p,t,{coat},s) {
         visibility(t);
         function layer(id,draw) {
@@ -668,15 +716,7 @@ function petPatterns({visibility,mask,spot,eyeRim}) {
         }
         if (s.tailColor || s.bands || s.tip) layer(t.TAIL,()=>tail(c,m,t,coat,s));
         layer(t.BODY,()=>body(c,m,p,t,coat,s));
-        const striped=coat.animal==='tiger' || coat.animal==='bengal';
-        const paws=coat.animal!=='capybara' && coat.animal!=='otter' && coat.animal!=='possum';
-        const upturned=paws ? p.eyes.dizzy*t.smooth(abs(p.root.roll),1.7,2.5) : 0;
-        const front=paws ? t.smooth(cos(p.root.yaw),.12,.78) : 0;
-        for (let i=0;i<4;i++) {
-            const raised=i<2 ? front*t.smooth(p[legs[i]].y,24,39) : 0;
-            const pad=max(raised,upturned);
-            if (s.socks || striped || pad>0) layer(i+1,()=>limb(c,m,t,coat,s,i,pad));
-        }
+        paintLegs(c,m,p,t,coat,s);
         layer(t.SKULL,()=>head(c,m,p,t,coat,s));
         for (const side of sides)
             layer(side===1 ? t.EARL : t.EARR,()=>ears(c,m,p,t,coat,s,side));
@@ -861,5 +901,5 @@ function petPatterns({visibility,mask,spot,eyeRim}) {
         if(s.raisedEyes || key==='axolotl') smile(c,m,p,t,style);
         else if(key!=='duck' && key!=='penguin') snout(c,m,p,t,style.coat,s);
     }
-    return {paint, face};
+    return {paint, face, pads, rings, tipVisibility};
 }

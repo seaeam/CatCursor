@@ -6,8 +6,7 @@ const vm = require('node:vm');
 
 // Run the shipped rig and path encoder, including their actual timing and gesture thresholds.
 const world = vm.createContext({});
-for (const file of ['macOS/animals.js','Resources/yarn.js','macOS/Geometry.js',
-                    'macOS/PetPatterns.js','macOS/PetModels.js','macOS/PetPresence.js','macOS/Appearance.js']) {
+for (const file of require('../scripts/pet-sources.cjs')) {
     vm.runInContext(fs.readFileSync(path.join(__dirname,'..',file),'utf8'),world,{filename:file});
 }
 const inspect = vm.runInContext('() => ({state:cat.state,preview:preview?.name,yarn:!!yarn})',world);
@@ -270,7 +269,8 @@ test('trackpad events accumulate between frames without advancing the animation 
 test('all settings thumbnails draw from a cold start, including the call bubble', () => {
     for (const key of Object.keys(world.CatRig.COATS)) {
         const preview = vm.createContext({});
-        for (const file of ['animals', 'Geometry', 'PetPatterns', 'PetModels', 'PetPresence', 'Appearance']) {
+        for (const file of ['animals', 'Geometry', 'PetPatterns', 'PetModels', 'PetPresence',
+                            'Motion/PetMotion', 'Motion/Cats', 'Motion/Dogs', 'Motion/Small', 'Motion/Wild', 'Appearance']) {
             vm.runInContext(fs.readFileSync(path.join(__dirname, '../macOS', file + '.js'), 'utf8'), preview);
         }
         for (const clip of ['meow', ...Object.keys(clips)]) {
@@ -332,14 +332,158 @@ test('every pet turns through eight headings with flat, lit and custom coats', (
     }
 });
 
-const addedPets = [...fs.readFileSync(path.join(__dirname,'../macOS/Volume.swift'),'utf8')
-    .matchAll(/Pet\("(\w+)"/g)].map(m=>m[1]).slice(12);
+const allPets = [...fs.readFileSync(path.join(__dirname,'../macOS/Volume.swift'),'utf8')
+    .matchAll(/Pet\("(\w+)"/g)].map(m=>m[1]);
+const addedPets = allPets.slice(12);
 function petPose(key,clip,t) {
     world.CatRig.coat=key;
     world.CatClips.animal=world.CatRig.animal;
     return world.CatClips.clips[clip].pose(t,0);
 }
 const distance3D=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
+
+test('every action has a distinct performance for each pet, independent of colour and proportions',()=>{
+    // Compare motion relative to frame zero, before applying the breed's
+    // dimensions. Ignore the face, the tail, the spinner and other effects.
+    const joints=['root','head','chest','pelvis','earL','earR','legFL','legFR','legBL','legBR'];
+    const angular=new Set(['roll','pitch','yaw','splay','curl']);
+    for(const name of Object.keys(clips)) {
+        const seen=new Map();
+        for(const key of allPets) {
+            const start=petPose(key,name,0), motion=[];
+            for(let i=1;i<=16;i++) {
+                const pose=petPose(key,name,i/17);
+                for(const joint of joints) for(const channel in start[joint]) {
+                    if(channel==='reach' || channel==='slide') continue;
+                    const delta=pose[joint][channel]-start[joint][channel];
+                    const units=channel==='squash' ? 60 : angular.has(channel) ? 23 : 2;
+                    motion.push(Math.round(units*delta));
+                }
+            }
+            assert.ok(motion.every(Number.isFinite) && motion.some(Boolean),key+' '+name);
+            const signature=motion.join(',');
+            assert.ok(!seen.has(signature),key+' repeats '+seen.get(signature)+' in '+name);
+            seen.set(signature,key);
+        }
+    }
+});
+
+test('bounding animals lift their shoulders without pulling planted toes off the floor',()=>{
+    const feet=['legFL','legFR','legBL','legBR'];
+    for(const key of ['dog','golden','jackRussell','japaneseBobtail','munchkin','bengal',
+        'hamster','burgerHamster','rabbit']) {
+        const planted=new Set();
+        let peak=0, low=Infinity;
+        for(let i=0;i<96;i++) {
+            const p=petPose(key,'run',i/96);
+            const m=world.CatRig.solve(p);
+            peak=Math.max(peak,p.head.y+p.root.y);
+            low=Math.min(low,p.head.y+p.root.y);
+            for(const leg of feet) {
+                if(p[leg].y>1e-6) continue;
+                planted.add(leg);
+                assert.ok(p.root.y<.01 && m[leg].paw.y<5,key+' '+leg+' at '+i);
+            }
+        }
+        // The burger hamster holds its bun with both front paws.
+        const support=key==='burgerHamster' ? ['legBL','legBR'] : feet;
+        assert.deepEqual(planted,new Set(support),key);
+        assert.ok(peak-low>4,key);
+    }
+});
+
+test('side rolls turn over the flank while forward rolls turn over the shoulders',()=>{
+    const flank=['orange','ragdoll','pug','dachshund','panda','otter','capybara','giantPanda'];
+    for(const key of allPets) {
+        const {pitch,roll}=petPose(key,'roll',.5).root;
+        const up=flank.includes(key) ? roll : pitch;
+        const along=flank.includes(key) ? pitch : roll;
+        assert.ok(Math.cos(up)<-.85 && Math.cos(along)>.9,key);
+    }
+});
+
+test('bobtails bound upwards and Bengals extend forward with a low gaze',()=>{
+    const rig=world.CatRig;
+    const bob=rig.solve(petPose('japaneseBobtail','run',.37));
+    const bengal=rig.solve(petPose('bengal','run',.37));
+    assert.ok(bob.head.y>bengal.head.y+10);
+    assert.ok(bengal.head.z-bengal.pelvis.z>bob.head.z-bob.pelvis.z+10);
+});
+
+test('the brown pup bows after a tap and the retriever offers the paw back',()=>{
+    const rig=world.CatRig;
+    for(const action of ['pawLeft','pawRight','pawBoth']) {
+        const pup=rig.solve(petPose('dog',action,.74));
+        const golden=rig.solve(petPose('golden',action,.74));
+        assert.ok(pup.pelvis.y>pup.chest.y+8 && Math.max(pup.legFL.paw.y,pup.legFR.paw.y)<5);
+        const offer=action==='pawLeft' ? golden.legFL : golden.legFR;
+        assert.ok(golden.chest.y>golden.pelvis.y+7 && offer.paw.y>golden.chest.y);
+    }
+});
+
+test('a swat reaches the pointer on the impact frame and a stretch retains the yarn height',()=>{
+    const lib=world.CatClips;
+    for(const key of allPets) {
+        petPose(key,'idle',0);
+        for(const [name,sides] of [['pawLeft','L'],['pawRight','R'],['pawBoth','LR']]) {
+            const clip=lib.clips[name];
+            for(const yaw of [-Math.PI/2,0,Math.PI/2]) {
+                const p=clip.pose(clip.hit,yaw);
+                for(const side of 'LR') {
+                    const hit=sides.includes(side);
+                    const label=key+' '+name+' '+side;
+                    assert.equal(p.chest.reach,1,label);
+                    assert.equal(p.fx['impact'+side],Number(hit),label);
+                    if(!hit) continue;
+                    const x=(side==='L'?1:-1)*(sides.length===2 ? 7.5 : 5);
+                    assert.ok(distance3D(p['legF'+side],{x,y:0,z:40})<1e-5,label);
+                }
+            }
+        }
+        for(const height of [0,17,34]) for(const t of [.1,.45,.84]) {
+            const p=lib.stretchAt(t,height);
+            for(const q of [p.legFL,p.legFR])
+                assert.ok(Math.hypot(q.y-height,q.z-40)<1e-5,key+' stretch '+t);
+        }
+    }
+});
+
+test('a long stride cannot trigger the reach or slide used for pointer gestures',()=>{
+    const rig=world.CatRig;
+    for(const key of ['otter','munchkin','burgerHamster','axolotl','duck','penguin']) {
+        for(const name of ['walk','run']) for(let i=0;i<24;i++) {
+            const p=petPose(key,name,i/24);
+            const {head,chest}=rig.solve(p);
+            // The live solver independently plants contact points and
+            // stretches fast strides. Only the intended pose moves the torso.
+            p.legFL.z=p.legFR.z=40;
+            p.legBL.z=p.legBR.z=-22;
+            const moved=rig.solve(p);
+            assert.ok(distance3D(moved.head,head)<1e-6,key+' head '+name);
+            assert.ok(distance3D(moved.chest,chest)<1e-6,key+' chest '+name);
+        }
+    }
+    const walk=petPose('penguin','walk',.15), run=petPose('penguin','run',.15);
+    const tap=petPose('penguin','pawBoth',.4);
+    for(const f of [.25,.5,.75]) {
+        const {chest}=world.CatPose.lerp(run,tap,f);
+        assert.equal(chest.reach,f);
+        assert.equal(chest.slide,1-f);
+        assert.equal(world.CatPose.lerp(walk,run,f).chest.slide,f);
+    }
+});
+
+test('the live voice and drag overlays use the same movement as their previews',()=>{
+    const lib=world.CatClips;
+    for(const key of allPets) for(const t of [.16,.47,.75]) {
+        const p=petPose(key,'idle',0);
+        const untouched=JSON.stringify(p);
+        lib.scream(p,lib.meowAt(t),1,t*lib.clips.meow.duration);
+        assert.deepEqual(p,petPose(key,'meow',t),key+' voice');
+        assert.deepEqual(lib.stretchAt(t,0),petPose(key,'stretch',t),key+' drag');
+        assert.equal(JSON.stringify(petPose(key,'idle',0)),untouched,key+' cached pose');
+    }
+});
 
 test('the new silhouettes have independent proportions and an unbroken controller pose',()=>{
     const shape = key=>{
@@ -371,18 +515,43 @@ test('the new silhouettes have independent proportions and an unbroken controlle
     assert.ok(shape('scottishFold')('sit').earL.tip.y<shape('sphynx')('sit').earL.tip.y-12);
 });
 
-test('loops close at the same head, ear, paw and tail positions after a full turn',()=>{
+test('loops and one-shot clips meet at the same head, ear, paw and tail positions',()=>{
     const rig=world.CatRig;
-    for(const key of addedPets) for(const [name,clip] of Object.entries(world.CatClips.clips)) {
-        if(!clip.loop) continue;
-        function points(t) {
-            const m=rig.solve(petPose(key,name,t));
+    const appearance=vm.runInContext('appearance',world);
+    // Switch pet first on every sample pair. The very first pose after a
+    // switch must not read the dimensions from the previous rig.solve().
+    for(const [name,clip] of Object.entries(world.CatClips.clips)) for(const key of allPets) {
+        function points(action,t,yaw) {
+            const p=petPose(key,action,t);
+            p.root.yaw+=yaw;
+            const m=appearance.resolve(p,action).model;
             return [m.head,m.chest,m.pelvis,m.earL.tip,m.earR.tip,
                 m.legFL.paw,m.legFR.paw,m.legBL.paw,m.legBR.paw,...m.tail];
         }
-        const end=points(1-1e-7);
-        for(const [i,p] of points(0).entries())
-            assert.ok(distance3D(p,end[i])<.03,key+' '+name+' joint '+i);
+        function joins(t,other,yaw) {
+            const current=points(name,t,yaw), target=points(other,0,yaw);
+            for(const [i,p] of current.entries())
+                assert.ok(distance3D(p,target[i])<.03,key+' '+name+' at '+t+' joint '+i);
+        }
+        for(const yaw of [0,-Math.PI/2]) {
+            joins(1-1e-7,clip.loop ? name : clip.next,yaw);
+            if(!clip.loop) joins(0,name==='wake' ? 'sleep' : 'idle',yaw);
+            if(name==='lieDown') joins(.26,'sit',yaw);
+        }
+    }
+});
+
+test('changing the live action label alone cannot rotate a joint during a transition',()=>{
+    const appearance=vm.runInContext('appearance',world);
+    for(const key of allPets) {
+        const p=petPose(key,'idle',0);
+        p.root.yaw=Math.PI/2;
+        const neutral=appearance.resolve(p,'idle').model;
+        for(const name of Object.keys(clips)) {
+            const other=appearance.resolve(p,name).model;
+            assert.ok(distance3D(neutral.earL.tip,other.earL.tip)<1e-6,key+' '+name);
+            assert.ok(distance3D(neutral.pelvis,other.pelvis)<1e-6,key+' '+name);
+        }
     }
 });
 
@@ -391,7 +560,8 @@ test('tail tips follow a reversal without snapping across the body at 30, 60 and
     t.after(()=>{ rig.draw=draw; world.reset(); });
     let tip;
     rig.draw=(_,pose)=>{ tip=rig.solve(pose).tail.at(-1); };
-    for(const key of addedPets) for(const hz of [30,60,120]) {
+    for(const key of allPets) for(const hz of [30,60,120]) {
+        if(key==='spider' || key==='crab') continue; // drawn without a tail
         world.reset();
         let last;
         for(let i=0;i<=1.5*hz;i++) {
@@ -407,8 +577,9 @@ test('tail tips follow a reversal without snapping across the body at 30, 60 and
 
 test('fallen quadrupeds keep all four paws close to their own limb lengths',()=>{
     const rig=world.CatRig;
-    for(const key of addedPets) {
-        if(rig.ANIMALS[key].form) continue;
+    for(const key of allPets) {
+        rig.coat=key;
+        if(key==='crab' || key==='spider' || rig.ANIMALS[rig.animal].form) continue;
         for(const t of [.61,.65,.7,.75,.8]) {
             const m=rig.solve(petPose(key,'spinFall',t));
             for(const id of ['legFL','legFR','legBL','legBR']) {
@@ -424,7 +595,8 @@ test('tails slide along the floor through both landing and recovery',()=>{
     // A tail pointing straight into the floor can reverse its projected
     // direction between two otherwise identical poses. Sample each side
     // of floor contact more densely than the settings preview.
-    for(const key of addedPets) for(const start of [.54,.82]) {
+    for(const key of allPets) for(const start of [.54,.82]) {
+        if(key==='crab' || key==='spider') continue;
         let last;
         for(let i=0;i<180;i++) {
             const t=start+i/2000;
@@ -435,31 +607,203 @@ test('tails slide along the floor through both landing and recovery',()=>{
     }
 });
 
-test('signature gestures are visible before the live controller puts the pet to bed',()=>{
-    // A full four-second preview can show poses that a normal pause at
-    // the pointer never reaches. Check the controller's actual dwell time.
-    const gestures={
-        scottishFold:p=>p.legFL.y>7 && p.legFR.y<1,
-        japaneseBobtail:p=>p.legFR.y>38 && p.legFR.x< -21 && p.legFL.y<1,
-        munchkin:p=>p.legFL.y>15 && p.legFR.y>15 && p.legFL.x-p.legFR.x<16,
-        otter:p=>p.legFL.y>27 && p.legFR.y>27 && p.eyes.happy>.95,
-        ragdoll:p=>p.eyes.open<.6 && p.head.roll>.25,
-        britishShorthair:p=>p.eyes.open<.05,
-        persian:p=>p.eyes.open<.05,
-        capybara:p=>p.eyes.open<.05,
+test('a stop on either diagonal settles on the same side without performing a trick',()=>{
+    // A captured trajectory exercises braking, the optional turn, paw locks
+    // and the controller's real dwell times. The clip preview is longer.
+    for (const key of allPets) for (const sign of [-1,1]) {
+        petPose(key,'idle',0);
+        const model=world.CatController.create({x:1600-740*sign,y:700,scale:.95});
+        model.setBounds(3200,1800);
+        const first={};
+        for (let i=-60;i<=232;i++) {
+            const u=Math.min(0,i/60), ms=(i+60)*1000/60;
+            model.pointerMove(1600+740*sign*u,955.3+255.3*u,ms);
+            const {state,pose:p}=model.update(1/60,ms);
+            const label=key+' '+sign+' at '+i;
+            if (i>=29 && i<=56) assert.equal(state,'idle',label+' turned back');
+            if (i>=94 && i<=130) assert.equal(state,'sit',label+' did not settle');
+            if (i===232) {
+                assert.equal(state,'sleep',label);
+                if (['black','fox','sphynx','tiger','spitz'].includes(key)) {
+                    assert.ok(p.head.yaw*sign<-.4 && p.tail.side*sign<-.8,
+                        label+' turned away from its own tail');
+                }
+            }
+            if (i<29 || i>130) continue;
+            assert.ok(p.root.yaw*sign>.48,label+' crossed the pointer');
+            assert.ok(p.root.y<.01 && p.mouth.open<.3,label+' jumped or panted');
+            if (i>56 && i<100) continue;
+            const start=first[state]??=p;
+            assert.ok(distance3D(p.head,start.head)<4.8,label+' bobbed its head');
+            assert.ok(Math.abs(p.head.roll-start.head.roll)<.24,label+' shook its head');
+            // Compare to the animal's own stance. A resting wing or a paw
+            // clasped against the chest is already well above the floor.
+            for(const arm of ['legFL','legFR'])
+                assert.ok(Math.abs(p[arm].y-start[arm].y)<8,label+' waved '+arm);
+        }
+    }
+});
+
+test('a final turn flows into rest without restarting the gait',()=>{
+    for(const key of ['black','britishShorthair','spitz','penguin','fox','otter']) {
+        petPose(key,'idle',0);
+        const scale=.95*world.CatRig.ANIMALS[world.CatRig.animal].scale;
+        for(const [speed,hz] of [[64,30],[190,60],[720,120]]) {
+            for(const angle of [0,90,143,180,-106,-40]) {
+                const dx=speed*Math.sin(angle*Math.PI/180),dy=speed*Math.cos(angle*Math.PI/180);
+                const model=world.CatController.create({x:1700-dx,y:980-dy,scale});
+                model.setBounds(3400,1950);
+                let resting=false, seated=false;
+                for(let i=-hz;i<1.6*hz;i++) {
+                    const u=Math.min(0,i/hz), ms=1000*(1+i/hz);
+                    model.pointerMove(1700+dx*u,980+dy*u,ms);
+                    const {state}=model.update(1/hz,ms);
+                    if(i<0) continue;
+                    if(state==='sit') seated=true;
+                    if(state==='idle' || seated) resting=true;
+                    if(resting) assert.ok(state==='idle'||state==='sit',
+                        key+' started moving after stopping at '+angle+'°, '+hz+' Hz');
+                }
+                assert.ok(seated,key+' did not finish turning at '+angle+'°');
+            }
+        }
+    }
+});
+
+test('a curl rests outside the hip when a dog sits or waits',()=>{
+    for(const key of ['pug','spitz']) for(const action of ['sit','loading']) {
+        for(let i=0;i<=60;i++) {
+            const p=petPose(key,action,i/60);
+            const tail=world.CatRig.solve(p).tail;
+            if(key==='spitz') {
+                const tip=tail.at(-1);
+                assert.ok(tip.x>24 && tip.y<28,action+' plume disappeared or stood up at '+i);
+            } else {
+                assert.ok(p.tail.curlUp>3 && tail.some(j=>j.z< -25),action+' lost curl at '+i);
+            }
+        }
+    }
+});
+
+test('the tail carries into a happy turn smoothly and the last step finishes on target',()=>{
+    const rig=world.CatRig;
+    for(const key of allPets) for(const hz of [30,60,120]) for(const sign of [-1,1]) {
+        petPose(key,'idle',0);
+        const model=world.CatController.create({x:1100,y:700,scale:.95*rig.ANIMALS[rig.animal].scale});
+        model.setBounds(2200,1400);
+        let last, start, landed;
+        for(let i=0;i<3.6*hz;i++) {
+            const t=i/hz, x=1100+sign*20*Math.sin(Math.min(t,.8)*Math.PI*5);
+            model.pointerMove(x,700,t*1000);
+            const frame=model.update(1/hz,t*1000);
+            if (frame.state==='purr360') start??=t;
+            else if (start!==undefined) {
+                landed??=t;
+                assert.equal(frame.state,'idle',key+' took another step at '+hz+' Hz');
+                assert.ok(frame.away<1,key+' missed the pointer at '+hz+' Hz');
+            }
+            if (start!==undefined && t-start>.17 && t-start<2.5) continue;
+            const tip=rig.solve(frame.pose).tail.at(-1);
+            if (landed!==undefined) {
+                assert.ok(distance3D(tip,last)*hz<2*60,key+' tail switched sides after landing at '+hz+' Hz');
+            } else if (last && start!==undefined && t-start<=.17) {
+                assert.ok(distance3D(tip,last)*hz<10*60,key+' tail jumped on take-off at '+hz+' Hz');
+            }
+            last=tip;
+        }
+        assert.ok(landed-start>2.5,key+' did not finish turning at '+hz+' Hz');
+    }
+});
+
+test('a gentle mouse shake lifts the tail through the turn regardless of viewing angle',()=>{
+    // Measure the solved bones, after model-specific carriage, blends and
+    // contact with the floor. Bird fans and shell limbs have separate rigs.
+    const rig=world.CatRig;
+    const limits={
+        black:30,orange:26,scottishFold:22,japaneseBobtail:11,britishShorthair:21,
+        munchkin:28,ragdoll:22,bengal:21,sphynx:31,persian:21,
+        dog:18,pug:5,dachshund:16,golden:10,jackRussell:18,borderCollie:15,spitz:14,
+        rabbit:4,hamster:6,axolotl:3,fox:10,panda:19,possum:25,otter:3,
+        wolf:15,lion:22,tiger:13,giantPanda:7,
     };
-    for(const [key,gesture] of Object.entries(gestures)) {
-        world.CatRig.coat=key;
-        world.CatClips.animal=world.CatRig.animal;
+    for(const [key,clearance] of Object.entries(limits)) {
+        const resting=rig.solve(petPose(key,'idle',0)).tail;
+        const height=tail=>tail.at(-1).y-tail[0].y;
         const model=world.CatController.create({x:400,y:400,scale:.95});
         model.setBounds(1200,800);
-        let seen=0;
-        for(let i=0;i<180;i++){
-            const {state,pose}=model.update(1/60,1000*i/60);
-            if(state==='lieDown') break;
-            if(gesture(pose)) seen++;
+        let count=0, total=0;
+        for(let i=0;i<240;i++) {
+            const x=400+20*Math.sin(Math.min(i,48)*Math.PI/12);
+            model.pointerMove(x,400,i*1000/60);
+            const {state,pose:p}=model.update(1/60,i*1000/60);
+            if(state!=='purr360' || p.fx.purr<.99) continue;
+            const tail=rig.solve(p).tail;
+            const rise=height(tail);
+            assert.ok(rise>clearance,key+' dropped its tail at '+i);
+            if (key==='otter' || key==='axolotl') assert.ok(rise<17,key+' raised its paddle vertically');
+            if (key==='pug' || key==='spitz') assert.ok(p.tail.curlUp>2.9,key+' lost its coil');
+            const turned=rig.solve({...p,root:{...p.root,yaw:p.root.yaw+Math.PI}}).tail;
+            assert.ok(Math.abs(height(turned)-rise)<.001,key+' tail follows camera at '+i);
+            total+=rise;
+            count++;
         }
-        assert.ok(seen>=3,key+' gesture missing or too brief');
+        assert.ok(count>100,key+' incomplete happy turn');
+        if(key!=='giantPanda') assert.ok(total/count>height(resting)+2,key+' unchanged carriage');
+    }
+});
+
+test('each animal retains a recognisable gesture when given time to rest',()=>{
+    // Standing and sitting share a quiet opening beat. The longer previews
+    // have room for one unhurried gesture, including its approach and release.
+    const gestures={
+        black:p=>p.legFR.y>31 && p.head.pitch>.2 && p.eyes.open<.5,
+        orange:p=>p.legFL.y>15 && p.legFR.y>15 && p.mouth.open>.16,
+        scottishFold:p=>p.legFL.y>3 && p.legFR.y<1,
+        japaneseBobtail:p=>p.legFR.y>26 && p.legFR.x< -16 && p.legFL.y<1,
+        britishShorthair:p=>p.eyes.open<.05 && p.legFL.x>=12,
+        munchkin:p=>p.legFL.y>11 && p.legFR.y>11 && p.legFL.x-p.legFR.x<16,
+        ragdoll:p=>p.head.roll>.12 && p.legFR.z>21,
+        bengal:p=>p.eyes.lookX>.33 && p.head.z>24,
+        sphynx:p=>p.earL.splay>.135 && p.earR.pitch<-.113,
+        persian:p=>p.eyes.open<.1 && p.head.y<52,
+        dog:p=>p.head.y<51.5 && p.pelvis.y>28.7 && p.legFL.z>18,
+        pug:p=>p.head.roll>.12 && p.legFL.x>=12,
+        dachshund:p=>p.head.y<51.6 && p.head.z>24 && p.head.pitch>.06,
+        golden:p=>p.legFR.x< -16 && p.legFR.y>19 && p.mouth.open>.24,
+        jackRussell:p=>p.earL.pitch<-.17 && p.head.yaw>.04,
+        borderCollie:p=>p.earL.pitch<-.13 && p.head.roll>.115,
+        spitz:p=>p.legFL.y>13 && p.legFR.y>13 && p.tail.curlSide>2.5,
+        hamster:p=>p.legFR.y>25 && p.legFL.y>23 && p.eyes.open<.28,
+        rabbit:p=>p.earR.pitch>.22 && p.legFL.y>19 && p.eyes.open<.3,
+        burgerHamster:p=>p.legFL.y>19 && p.legFR.y>19 && p.head.pitch>.095,
+        axolotl:p=>p.earL.splay>.18 && p.earR.splay>.18 && p.tail.wave>.18,
+        frog:p=>p.head.pitch<-.13 && p.chest.y>31,
+        duck:p=>p.head.yaw>.63 && p.head.pitch>.35 && p.legFL.y>28,
+        hermitCrab:p=>p.head.z<10 && p.legFL.x<22,
+        spider:p=>p.legFL.y>6 && p.legFR.y<1 && p.head.yaw>.11,
+        crab:p=>p.legFR.y>8 && p.legFL.y<1 && p.earR.splay<-.1,
+        fox:p=>p.head.roll>.11 && p.earR.pitch<-.09,
+        panda:p=>p.legFL.y>13 && p.legFR.y>13 && p.legFL.x-p.legFR.x<19,
+        penguin:p=>p.legFL.y>29 && p.legFR.y<12,
+        possum:p=>p.head.yaw<-.12 && p.head.roll>.061,
+        otter:p=>p.legFL.y>26 && p.legFR.y>26 && p.eyes.happy>.84,
+        capybara:p=>p.eyes.open<.05 && p.head.roll<-.061,
+        giantPanda:p=>p.legFL.y>24 && p.eyes.happy>.45 && p.mouth.open>.12,
+        wolf:p=>p.head.yaw<-.151 && p.earR.pitch<-.134,
+        lion:p=>p.head.pitch<-.26 && p.mouth.open>.67 && p.eyes.open<.25,
+        tiger:p=>p.legFL.y>25 && p.eyes.open<.26 && p.mouth.open>.13,
+    };
+    assert.deepEqual(Object.keys(gestures).sort(),[...allPets].sort());
+    for(const [key,gesture] of Object.entries(gestures)) {
+        let longest=0;
+        for(const name of ['idle','sit']) {
+            let span=0;
+            for(let i=0;i<120;i++) {
+                span=gesture(petPose(key,name,i/120)) ? span+1 : 0;
+                longest=Math.max(span,longest);
+            }
+        }
+        assert.ok(longest>=5,key+' gesture missing or too brief');
     }
 });
 
@@ -487,7 +831,8 @@ test('toe pads lead each foot when waving and point towards the head after a fal
         if (w===2.52 && h===1.92) palm=y;
         if (w===.97 && h===1.22 && x===0) pads.push(angle+Math.atan2(y-palm,0));
     };
-    for (const key of ['lion','munchkin','borderCollie','giantPanda']) {
+    for (const key of ['black','orange','dog','pug','dachshund','golden','fox','panda',
+        'lion','munchkin','borderCollie','giantPanda']) {
         appearance.configure(key,false,'');
         for (const [clip,t,count] of [['spinFall',.67,4],['spinFall',.78,4],['pawBoth',.25,2]]) {
             for (const yaw of [-.75,0,.75]) {
@@ -506,6 +851,32 @@ test('toe pads lead each foot when waving and point towards the head after a fal
                         assert.ok(Math.cos(a-direction(m.pelvis,m.chest))>.8,label+' reversed '+i);
                 });
             }
+        }
+    }
+});
+
+test('only a running penguin lies on its belly with both webs pointing backwards',()=>{
+    // Inspect the axes used to build the skin, after retargeting and blending.
+    for(const key of ['penguin','duck']) {
+        const spec=world.CatRig.ANIMALS[key], form=spec.form;
+        let model;
+        spec.form=(m,...args)=>{ model=m; return form(m,...args); };
+        try {
+            for(const action of ['walk','run']) for(let i=0;i<12;i++) {
+                model=null;
+                world.samplePet(key,action,i/12,0,false,'',1,1,0);
+                const {belly,flippers,head}=model, axis=belly.axes[1];
+                const sliding=key==='penguin' && action==='run';
+                const label=key+' '+action+' '+i;
+                if(sliding) assert.ok(axis.z>.98 && head.y<35 && head.z>32,label);
+                else assert.ok(axis.y>.98 && head.y>40,label);
+                for(const side of [-1,1]) {
+                    const foot=flippers[side];
+                    assert.ok(sliding ? foot.fore<-.85 : foot.fore>.85,label);
+                }
+            }
+        } finally {
+            spec.form=form;
         }
     }
 });
@@ -581,15 +952,15 @@ test('wings, webbed feet, claws and short paws fold against the body during a fa
 
 test('the six alternate forms keep characteristic gestures and a travelling fin wave',()=>{
     const pose=petPose;
-    const duck=pose('duck','idle',.14);
+    const duck=pose('duck','idle',.653);
     assert.ok(duck.head.pitch>.4 && duck.legFL.y>duck.legFR.y+10);
-    const penguin=pose('penguin','sit',.16);
+    const penguin=pose('penguin','sit',.57);
     assert.ok(penguin.legFL.y>penguin.legFR.y+20);
     const frog=pose('frog','run',.095);
     assert.ok(frog.root.y===0 && frog.root.squash<pose('frog','run',0).root.squash);
-    const crab=pose('hermitCrab','sit',.13);
+    const crab=pose('hermitCrab','sit',.663);
     assert.ok(crab.legFL.x<22 && crab.legFR.x> -22);
-    const hamster=pose('burgerHamster','idle',.16);
+    const hamster=pose('burgerHamster','idle',.61);
     assert.ok(hamster.legFL.y>18 && hamster.legFR.y>18);
     // The right paw crosses the centre line as the hamster starts spinning.
     const before=pose('burgerHamster','spinFall',.1145);
@@ -637,6 +1008,64 @@ test('a long tail leaves the front of a resting head clear of an extra ear',()=>
             for(const joint of m.tail) {
                 const pt=rig.project(joint);
                 assert.ok(Math.abs(pt.x-head.x)>33 || pt.y>=head.y-16,key+' phase '+i);
+            }
+        }
+    }
+});
+
+test('red panda rings narrow and pass behind the tip as the tail turns toward us',()=>{
+    const appearance=vm.runInContext('appearance',world);
+    const ctx=vm.runInContext('new Paths()',world);
+    let bands, left, right;
+    ctx.moveTo=x=>{left=x;};
+    ctx.lineTo=x=>{right=x;};
+    ctx.fill=function(){
+        if(this.fillStyle==='#F4B87D') bands.push({width:right-left,alpha:this.globalAlpha});
+    };
+    function paint(t) {
+        bands=[];
+        const p=petPose('panda','purr360',t);
+        p.root.yaw-=Math.PI/4;
+        appearance.configure('panda',false,'');
+        ctx.start(0,0);
+        appearance.draw(ctx,p,{state:'purr360',scale:1});
+        return bands;
+    }
+    const profile=paint(0), back=paint(.45);
+    assert.equal(profile.length,4);
+    assert.ok(profile.every(b=>b.width>4 && b.alpha>.95));
+    assert.ok(back.length>=2 && back[0].width<profile[0].width*.6);
+    assert.ok(back[0].alpha<.75 && back.at(-1).alpha>.95);
+    appearance.configure('panda',true,'');
+});
+
+test('the loading indicator sits on the forehead and turns away with the face',()=>{
+    const appearance=vm.runInContext('appearance',world);
+    const ctx=vm.runInContext('new Paths()',world);
+    let path, spokes;
+    // Each spoke is a capsule projected on the skull. Measure the
+    // actual vertices, so a screen-space ring above the ears fails.
+    ctx.beginPath=()=>{ path=[]; };
+    ctx.moveTo=ctx.lineTo=(x,y)=>path.push({x,y});
+    ctx.fill=function(){
+        if(path.length===14 && this.fillStyle.startsWith('rgba(')) spokes.push(path);
+    };
+    for(const key of ['britishShorthair','black','orange','japaneseBobtail','dog','golden']) {
+        appearance.configure(key,true,'');
+        for(const yaw of [0,-Math.PI/5,Math.PI/5,Math.PI]) {
+            const p=petPose(key,'loading',2.28/3.2);
+            p.root.yaw+=yaw;
+            const resolved=appearance.resolve(p,'loading');
+            const head=world.CatRig.project(resolved.model.head);
+            ctx.start(0,0);
+            spokes=[];
+            appearance.draw(ctx,p,{state:'loading',resolved,scale:1});
+            // Tilt can hide the rim on the far side of a rounded skull.
+            if(yaw===Math.PI) assert.equal(spokes.length,0,key);
+            else if(!yaw || key==='britishShorthair') assert.equal(spokes.length,8,key+' '+yaw);
+            else assert.ok(spokes.length>0 && spokes.length<=8,key+' '+yaw);
+            for(const points of spokes) for(const {x,y} of points) {
+                assert.ok(y<head.y && Math.hypot(x-head.x,y-head.y)<24,key+' '+yaw);
             }
         }
     }

@@ -12,7 +12,8 @@ final class Motion {
 
   init() {
     vm.exceptionHandler = { [weak self] _, value in self?.error = value?.toString() }
-    for name in ["animals", "yarn", "Geometry", "PetPatterns", "PetModels", "PetPresence", "Appearance"] {
+    for name in ["animals", "yarn", "Geometry", "PetPatterns", "PetModels", "PetPresence",
+                 "PetMotion", "Cats", "Dogs", "Small", "Wild", "Appearance"] {
       guard let url = Bundle.main.url(forResource: name, withExtension: "js"),
         let source = try? String(contentsOf: url, encoding: .utf8)
       else {

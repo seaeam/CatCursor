@@ -28,7 +28,7 @@ mkdir -p "$app/Contents/"{MacOS,Resources} dist
 xcrun swift Assets/MakeIcon.swift "$stage/icon.png"
 make_icns "$stage/icon.png" "$app/Contents/Resources/AppIcon.icns"
 cp Assets/AppIcon.png "$app/Contents/Resources/MenuBarIcon.png"
-cp Resources/{yarn,updates}.js macOS/{animals,Geometry,PetPatterns,PetModels,PetPresence,Appearance}.js LICENSE "$app/Contents/Resources/"
+cp Resources/{yarn,updates}.js macOS/{animals,Geometry,PetPatterns,PetModels,PetPresence,Appearance}.js macOS/Motion/*.js LICENSE "$app/Contents/Resources/"
 cp -R macOS/Sounds "$app/Contents/Resources/"
 cp Info.plist "$app/Contents/"
 
