@@ -14,16 +14,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/seaeam/CatCursor/releases/latest">
-    <img src="https://img.shields.io/github/v/release/seaeam/CatCursor?style=flat-square&color=EAB63B&labelColor=181818&label=最新版本" alt="最新版本">
-  </a>
-  <img src="https://img.shields.io/badge/支持系统-macOS%2014%2B%20%7C%20Windows%2010%2F11-555555?style=flat-square&labelColor=181818" alt="支持系统">
-  <a href="https://github.com/seaeam/CatCursor/releases">
-    <img src="https://img.shields.io/github/downloads/seaeam/CatCursor/total?style=flat-square&color=555555&labelColor=181818&label=下载量" alt="总下载量">
-  </a>
-  <a href="LICENSE">
-    <img src="https://img.shields.io/badge/完全免费-开源%20MIT-555555?style=flat-square&labelColor=181818" alt="免费开源">
-  </a>
+  <a href="https://github.com/seaeam/CatCursor/releases/latest"><img src="https://img.shields.io/github/v/release/seaeam/CatCursor?style=flat-square&color=EAB63B&labelColor=181818&label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC" alt="最新版本"></a>
+  <img src="https://img.shields.io/badge/%E6%94%AF%E6%8C%81%E7%B3%BB%E7%BB%9F-macOS%2014%2B%20%7C%20Windows%2010%2F11-555555?style=flat-square&labelColor=181818" alt="支持系统">
+  <a href="https://github.com/seaeam/CatCursor/releases"><img src="https://img.shields.io/github/downloads/seaeam/CatCursor/total?style=flat-square&color=555555&labelColor=181818&label=%E4%B8%8B%E8%BD%BD%E9%87%8F" alt="总下载量"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/%E5%AE%8C%E5%85%A8%E5%85%8D%E8%B4%B9-%E5%BC%80%E6%BA%90%20MIT-555555?style=flat-square&labelColor=181818" alt="免费开源"></a>
 </p>
 
 <p align="center">
