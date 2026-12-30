@@ -32,6 +32,11 @@ struct Surface {
     int w = 0, h = 0;
     std::unique_ptr<Bitmap> bitmap;
     std::unique_ptr<Graphics> canvas;
+    struct LightColumn {
+        int l, r;
+        float fx;
+    };
+    std::vector<LightColumn> lightColumns;
     Surface() = default;
     Surface(const Surface &) = delete;
     void release() {
@@ -82,22 +87,33 @@ struct Surface {
         float x0 = bounds[0].X, y0 = bounds[0].Y, x1 = bounds[1].X, y1 = bounds[1].Y;
         if (x1 <= x0 || y1 <= y0)
             return;
+        // The coverage is already bounded by the surface. Calculate the
+        // horizontal sampling coordinates once, using the original light map.
+        const int left = std::max(mask.left, int(x0)), right = std::min(mask.right, int(ceil(x1)));
+        const int top = std::max(mask.top, int(y0)), bottom = std::min(mask.bottom, int(ceil(y1)));
+        if (left >= right || top >= bottom)
+            return;
         float sx = cols / (x1 - x0), sy = rows / (y1 - y0);
-        for (int y = std::max(0, int(y0)); y < std::min(h, int(ceil(y1))); y++) {
+        if (int(lightColumns.size()) < right - left)
+            lightColumns.resize(right - left);
+        for (int x = left; x < right; ++x) {
+            float fx = std::clamp((x + .5f - x0) * sx - .5f, 0.f, float(cols - 1));
+            int ix = int(fx);
+            lightColumns[x - left] = {ix * 4, std::min(ix + 1, cols - 1) * 4, fx - ix};
+        }
+        for (int y = top; y < bottom; ++y) {
             float fy = std::clamp((y + .5f - y0) * sy - .5f, 0.f, float(rows - 1));
             int iy = int(fy);
             fy -= iy;
             const BYTE *a = rgb + 4 * cols * iy;
             const BYTE *b = iy + 1 < rows ? a + 4 * cols : a;
-            for (int x = std::max(0, int(x0)); x < std::min(w, int(ceil(x1))); x++) {
-                BYTE *dest = pixels + 4 * (w * y + x);
-                const int coverage = mask.at(x, y);
+            const BYTE *row = mask.pixels.data() + (y - mask.top) * mask.stride() + (left - mask.left);
+            BYTE *dest = pixels + 4 * (w * y + left);
+            for (int i = 0; i < right - left; ++i, dest += 4) {
+                const int coverage = row[i];
                 if (!dest[3] || !coverage)
                     continue;
-                float fx = std::clamp((x + .5f - x0) * sx - .5f, 0.f, float(cols - 1));
-                int ix = int(fx);
-                fx -= ix;
-                int l = ix * 4, r = std::min(ix + 1, cols - 1) * 4;
+                const auto [l, r, fx] = lightColumns[i];
                 for (int c = 0; c < 3; c++) {
                     float u = a[l + c] + fx * (a[r + c] - a[l + c]),
                           v = b[l + c] + fx * (b[r + c] - b[l + c]);
@@ -122,18 +138,17 @@ struct Painter {
     std::vector<State> stack;
     void fill(Surface &dest, GraphicsPath &path, const Coverage *clip, int color, float opacity,
               const Gradient *grad = nullptr) {
-        auto &g = *dest.canvas;
         auto &mask = masks.back();
-        scan.raster(path, g, mask, dest.w, dest.h, clip);
+        scan.raster(path, *dest.canvas, mask, dest.w, dest.h, clip);
         if (mask.top >= mask.bottom)
             return;
         float matrix[6]{};
         if (grad) {
-            Matrix m;
-            g.GetTransform(&m);
-            if (m.Invert() != Ok)
+            // raster() captured this path's transform and refreshes it on
+            // every draw, including after a gradient or shadow inverts it.
+            if (scan.transform.Invert() != Ok)
                 return;
-            m.GetElements(matrix);
+            scan.transform.GetElements(matrix);
         }
         auto src = mask.pixels.data();
         for (int y = mask.top; y < mask.bottom; ++y) {
@@ -214,9 +229,18 @@ struct Painter {
                 start = current = point();
                 break;
             case 9: {
-                auto v = point();
-                path.AddLine(current, v);
-                current = v;
+                // Pattern contours often contain hundreds of consecutive
+                // line segments. Submit one polyline per uninterrupted run.
+                curves.clear();
+                curves.push_back(current);
+                for (;;) {
+                    curves.push_back(point());
+                    if (p >= end || *p != 9)
+                        break;
+                    ++p;
+                }
+                path.AddLines(curves.data(), int(curves.size()));
+                current = curves.back();
                 break;
             }
             case 10:

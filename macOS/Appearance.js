@@ -47,6 +47,7 @@ const appearance = (() => {
             ownership=new Int8Array(count+2048);
             contour=new Float32Array(ownership.length);
         }
+        if (rig.kernels) return rig.kernels.visibility(ownership);
         ownership.fill(-1,0,count);
         for (let id=0;id<9;id++) {
             const surface=field[id];
@@ -68,7 +69,8 @@ const appearance = (() => {
         const {field,gw,gh}=tools.grid();
         let values=field[id];
         if (visible) {
-            for (let i=0;i<gw*gh;i++) {
+            if (rig.kernels) rig.kernels.mask(ownership,contour,id,legs);
+            else for (let i=0;i<gw*gh;i++) {
                 let d=values[i];
                 for (let j=1;j<=legs;j++) d=Math.min(d,field[j][i]);
                 const covered=ownership[i]>=0 && ownership[i]!==id &&
@@ -290,52 +292,60 @@ const appearance = (() => {
         }
     }
 
-    function highlights(ctx, model, pose, {decal, DIM, project, smooth}, {coat}) {
-        if ((!shaded && !pose.eyes.focus) || pose.eyes.dizzy > .1) return;
-        // Keep the reflection inside the narrowing lid as the pupil closes.
-        const smile = pose.eyes.happy || 0;
-        const light = smooth(pose.eyes.open,.18,.78) * (1 - smooth(smile,.1,.7));
-        if (!light) return;
-        for (const side of [-1, 1]) {
-            const eye = decal(model, side*DIM.eyeAz + pose.eyes.lookX*.09, DIM.eyeEl + pose.eyes.lookY*.09);
-            // Use the contour's tangent plane for the iris, pupil and glint.
-            const at = (x,y) => eye(x,y*(DIM.eyeH || 1) + x*side*(DIM.eyeTilt || 0));
-            let dx=0,dy=0;
-            if (pose.eyes.focus && pose.eyes.open>.85 && smile<=.1 && at(0,0).f>.23) {
-                // The pupil moves in the tangent plane, clipped by the
-                // projected eye. Undo head roll to follow screen directions.
-                const axis=project(model.headAxes.x);
-                const angle=Math.atan2(axis.y,axis.x), c=Math.cos(angle),s=Math.sin(angle);
-                const {x,y}=pose.eyes.focus;
-                dx=(c*x-s*y)*1.56;
-                dy=(s*x+c*y)*1.48;
-                const ring=(ox,oy,r)=>{
-                    ctx.beginPath();
-                    for (let i=0;i<32;i++) {
-                        const t=i*Math.PI/16;
-                        const pt=at(ox+Math.cos(t)*r,(oy+Math.sin(t)*r)*pose.eyes.open);
-                        if (!pt.ok) return false;
-                        if (!i) ctx.moveTo(pt.u,pt.v);
-                        else ctx.lineTo(pt.u,pt.v);
-                    }
-                    ctx.closePath();
-                    return true;
-                };
-                if (ring(0,0,DIM.eyeR)) {
-                    ctx.save();
-                    ctx.clip();
-                    ctx.fillStyle=(side>0 ? coat.eyeL : coat.eyeR) || coat.eye;
-                    ctx.fill();
-                    if (ring(dx,dy,DIM.eyeR*.78) || ring(0,0,DIM.eyeR*.78)) {
-                        ctx.fillStyle=coat.pupil || '#050505';
-                        ctx.fill();
-                    }
-                    ctx.restore();
-                }
-            }
-            const shine = at(-1.6+dx, 1.8+dy-1.1*smile);
-            if (shine.ok) spot(ctx, shine.u, shine.v, .96, 1.36, '#FFFFFF', light*Math.min(1, shine.f*2));
+    // The pose's open value drives a curved lid. Halfway through the blink
+    // there is still room for most of the iris. Fade to the lid colour only
+    // as the projected top and bottom edges meet, including during smiles.
+    function eyeRim(iris, lid, opening, smooth) {
+        const t=smooth(opening,.04,.42);
+        if (t===1 || iris===lid) return iris;
+        if (!t) return lid;
+        const a=parseInt(lid.slice(1),16), b=parseInt(iris.slice(1),16);
+        const channel=shift=>Math.round(((a>>shift)&255)*(1-t)+((b>>shift)&255)*t);
+        return 'rgb('+channel(16)+','+channel(8)+','+channel(0)+')';
+    }
+
+    // The rig supplies the same visible contour it strokes, and the eye's
+    // tangent plane, including breed-specific tilt, aspect and head rotation.
+    function paintEye(ctx, model, eyes, {project,smooth,DIM}, {at,outline,radius,opening,iris,lid,pupil}) {
+        ctx.strokeStyle=eyeRim(iris,lid,opening,smooth);
+        if (opening<=0 || (!pupil && !eyes.focus)) return;
+        const visible=outline.filter(pt=>pt.ok);
+        if (visible.length<6) return;
+        ctx.beginPath();
+        visible.forEach(({u,v},i)=>i ? ctx.lineTo(u,v) : ctx.moveTo(u,v));
+        ctx.closePath();
+        ctx.fillStyle=iris;
+        ctx.fill();
+        ctx.save();
+        ctx.clip();
+
+        // Let the lids travel over a round pupil. Keep tracking active during
+        // the entire blink so neither pupil jumps back to centre on closing.
+        let dx=0,dy=0;
+        if (eyes.focus) {
+            const axis=project(model.headAxes.x);
+            const angle=Math.atan2(axis.y,axis.x), c=Math.cos(angle),s=Math.sin(angle);
+            const {x,y}=eyes.focus;
+            dx=(c*x-s*y)*1.56;
+            dy=(s*x+c*y)*1.48;
         }
+        const r=eyes.focus ? radius*.78 : radius-DIM.eyeW*.5;
+        ctx.beginPath();
+        for (let i=0;i<32;i++) {
+            const angle=i*Math.PI/16;
+            const pt=at(dx+Math.cos(angle)*r,dy+Math.sin(angle)*r);
+            if (!i) ctx.moveTo(pt.u,pt.v);
+            else ctx.lineTo(pt.u,pt.v);
+        }
+        ctx.closePath();
+        ctx.fillStyle=pupil || '#050505';
+        ctx.fill();
+        if ((shaded || eyes.focus) && eyes.dizzy<=.1) {
+            const light=smooth(eyes.open,.18,.78)*(1-smooth(eyes.happy,.1,.7));
+            const shine=at(-1.6+dx,1.8+dy);
+            if (light && shine.ok) spot(ctx,shine.u,shine.v,.96,1.36,'#FFFFFF',light*Math.min(1,shine.f*2));
+        }
+        ctx.restore();
     }
 
     // The stock breeds register their own bubble letters lazily. A newly
@@ -360,14 +370,14 @@ const appearance = (() => {
         return p;
     };
 
-    Object.assign(rig.ANIMALS.cat, {paint, face: highlights});
+    Object.assign(rig.ANIMALS.cat, {paint, paintEye});
     for (const [name, fur, rim] of [['panda', '#B54B2A', '#5E2719'], ['fox', '#DD6523', '#843511']]) {
         const panda = name === 'panda';
         rig.addAnimal(name, {
             head: panda ? .89 : .83,
             headPull: panda ? .8 : .87,
             body: {pelvis: panda ? [17,21] : [14,18], chest: panda ? [16,17] : [14,16]},
-            paint, face: highlights, word: 'HUFF', earRim: false, sleepOffset: panda ? 10 : 4,
+            paint, word: 'HUFF', earRim: false, sleepOffset: panda ? 10 : 4,
             pose(input, tools) {
                 const p=bubbleLetters({...input,tail:{...input.tail}},tools);
                 // Sweep the thick tail away from the ears in a swat. Bring it
@@ -661,7 +671,7 @@ const appearance = (() => {
     }
     rig.ANIMALS.panda.light=warm;
     rig.ANIMALS.fox.light=warm;
-    registerPetModels({rig, warm, bubbleLetters, visibility, mask, spot, highlights});
+    registerPetModels({rig, warm, bubbleLetters, visibility, mask, spot, eyeRim});
     // At preview scale keep a faint separation between folded paws.
     // On the live cursor the normal map supplies enough contrast on its own.
     const rimColors = Object.fromEntries(Object.entries(coats).map(([key,coat])=>[key,coat.rim]));

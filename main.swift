@@ -870,6 +870,17 @@ final class App: NSObject, NSApplicationDelegate {
   }
   var previousTick = 0.0
 }
+// The per-pet benchmark renders offscreen. Leave the live cursor, event
+// monitors, application preferences and display link out of this process.
+if CommandLine.arguments.contains("--benchmark-pets") {
+  do {
+    try benchmarkPets()
+    exit(0)
+  } catch {
+    print(error)
+    exit(1)
+  }
+}
 let app = NSApplication.shared
 let delegate = App()
 app.delegate = delegate

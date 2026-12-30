@@ -332,9 +332,16 @@ test('every pet turns through eight headings with flat, lit and custom coats', (
     }
 });
 
+const addedPets = [...fs.readFileSync(path.join(__dirname,'../macOS/Volume.swift'),'utf8')
+    .matchAll(/Pet\("(\w+)"/g)].map(m=>m[1]).slice(12);
+function petPose(key,clip,t) {
+    world.CatRig.coat=key;
+    world.CatClips.animal=world.CatRig.animal;
+    return world.CatClips.clips[clip].pose(t,0);
+}
+const distance3D=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
+
 test('the new silhouettes have independent proportions and an unbroken controller pose',()=>{
-    const pets = [...fs.readFileSync(path.join(__dirname,'../macOS/Volume.swift'),'utf8')
-        .matchAll(/Pet\("(\w+)"/g)].map(m=>m[1]).slice(12);
     const shape = key=>{
         const {CatRig:rig,CatClips:lib} = world;
         assert.ok(Object.hasOwn(rig.COATS,key),key);
@@ -349,7 +356,7 @@ test('the new silhouettes have independent proportions and an unbroken controlle
         };
     };
     const dimensions = new Set();
-    for(const key of pets) {
+    for(const key of addedPets) {
         const m = shape(key)('walk');
         const signature = [m.head.y, m.head.z, m.earL.tip.x, m.earL.tip.y,
             m.legFL.foot.y, m.tail.at(-1).z, ...world.CatRig.DIM.skull].map(Math.round).join(',');
@@ -362,6 +369,145 @@ test('the new silhouettes have independent proportions and an unbroken controlle
     assert.ok(length(shape('possum')('idle'))>50);
     assert.ok(shape('munchkin')('walk').chest.y<shape('bengal')('walk').chest.y-6);
     assert.ok(shape('scottishFold')('sit').earL.tip.y<shape('sphynx')('sit').earL.tip.y-12);
+});
+
+test('loops close at the same head, ear, paw and tail positions after a full turn',()=>{
+    const rig=world.CatRig;
+    for(const key of addedPets) for(const [name,clip] of Object.entries(world.CatClips.clips)) {
+        if(!clip.loop) continue;
+        function points(t) {
+            const m=rig.solve(petPose(key,name,t));
+            return [m.head,m.chest,m.pelvis,m.earL.tip,m.earR.tip,
+                m.legFL.paw,m.legFR.paw,m.legBL.paw,m.legBR.paw,...m.tail];
+        }
+        const end=points(1-1e-7);
+        for(const [i,p] of points(0).entries())
+            assert.ok(distance3D(p,end[i])<.03,key+' '+name+' joint '+i);
+    }
+});
+
+test('tail tips follow a reversal without snapping across the body at 30, 60 and 120 Hz',t=>{
+    const rig=world.CatRig, draw=rig.draw;
+    t.after(()=>{ rig.draw=draw; world.reset(); });
+    let tip;
+    rig.draw=(_,pose)=>{ tip=rig.solve(pose).tail.at(-1); };
+    for(const key of addedPets) for(const hz of [30,60,120]) {
+        world.reset();
+        let last;
+        for(let i=0;i<=1.5*hz;i++) {
+            const time=i/hz, x=900-500*Math.abs(1-time);
+            world.updatePet(time*1000,1/hz,x,500,3000,1600,key,.95,'',0,0,2);
+            // Measure in the pet's frame, excluding translation of the window.
+            // Allow the longest tails to sweep 28 model units per 60 Hz frame.
+            if(last) assert.ok(distance3D(last,tip)*hz<28*60,key+' '+hz+' Hz frame '+i);
+            last=tip;
+        }
+    }
+});
+
+test('fallen quadrupeds keep all four paws close to their own limb lengths',()=>{
+    const rig=world.CatRig;
+    for(const key of addedPets) {
+        if(rig.ANIMALS[key].form) continue;
+        for(const t of [.61,.65,.7,.75,.8]) {
+            const m=rig.solve(petPose(key,'spinFall',t));
+            for(const id of ['legFL','legFR','legBL','legBR']) {
+                const {hip,paw}=m[id], d=rig.DIM;
+                const length=id[3]==='F' ? d.upper+d.fore : d.thigh+d.shin;
+                assert.ok(distance3D(hip,paw)<length+4,key+' '+id+' at '+t);
+            }
+        }
+    }
+});
+
+test('tails slide along the floor through both landing and recovery',()=>{
+    // A tail pointing straight into the floor can reverse its projected
+    // direction between two otherwise identical poses. Sample each side
+    // of floor contact more densely than the settings preview.
+    for(const key of addedPets) for(const start of [.54,.82]) {
+        let last;
+        for(let i=0;i<180;i++) {
+            const t=start+i/2000;
+            const tip=world.CatRig.solve(petPose(key,'spinFall',t)).tail.at(-1);
+            if(last) assert.ok(distance3D(last,tip)<4,key+' flipped tail at '+t);
+            last=tip;
+        }
+    }
+});
+
+test('signature gestures are visible before the live controller puts the pet to bed',()=>{
+    // A full four-second preview can show poses that a normal pause at
+    // the pointer never reaches. Check the controller's actual dwell time.
+    const gestures={
+        scottishFold:p=>p.legFL.y>7 && p.legFR.y<1,
+        japaneseBobtail:p=>p.legFR.y>38 && p.legFR.x< -21 && p.legFL.y<1,
+        munchkin:p=>p.legFL.y>15 && p.legFR.y>15 && p.legFL.x-p.legFR.x<16,
+        otter:p=>p.legFL.y>27 && p.legFR.y>27 && p.eyes.happy>.95,
+        ragdoll:p=>p.eyes.open<.6 && p.head.roll>.25,
+        britishShorthair:p=>p.eyes.open<.05,
+        persian:p=>p.eyes.open<.05,
+        capybara:p=>p.eyes.open<.05,
+    };
+    for(const [key,gesture] of Object.entries(gestures)) {
+        world.CatRig.coat=key;
+        world.CatClips.animal=world.CatRig.animal;
+        const model=world.CatController.create({x:400,y:400,scale:.95});
+        model.setBounds(1200,800);
+        let seen=0;
+        for(let i=0;i<180;i++){
+            const {state,pose}=model.update(1/60,1000*i/60);
+            if(state==='lieDown') break;
+            if(gesture(pose)) seen++;
+        }
+        assert.ok(seen>=3,key+' gesture missing or too brief');
+    }
+});
+
+test('the pads on short paws are visible when raised, hidden when planted or facing away',()=>{
+    const pads=(clip,t,yaw)=>{
+        const p=world.samplePet('munchkin',clip,t,0,false,'',2,1,yaw);
+        return p.subarray(0,p[0]).includes(0xDA8586);
+    };
+    assert.ok(pads('pawBoth',.25,0) && pads('spinFall',.7,0));
+    assert.ok(!pads('pawBoth',.25,Math.PI) && !pads('idle',.2,0));
+});
+
+test('toe pads lead each foot when waving and point towards the head after a fall',()=>{
+    const appearance=vm.runInContext('appearance',world);
+    const ctx=vm.runInContext('new Paths()',world);
+    const project=world.CatRig.project;
+    const direction=(from,to)=>{
+        const a=project(from), b=project(to);
+        return Math.atan2(b.y-a.y,b.x-a.x);
+    };
+    // Measure the actual direction from palm to middle toe after rotation.
+    let angle, palm, pads;
+    ctx.rotate=a=>{angle=a;};
+    ctx.ellipse=function(x,y,w,h) {
+        if (w===2.52 && h===1.92) palm=y;
+        if (w===.97 && h===1.22 && x===0) pads.push(angle+Math.atan2(y-palm,0));
+    };
+    for (const key of ['lion','munchkin','borderCollie','giantPanda']) {
+        appearance.configure(key,false,'');
+        for (const [clip,t,count] of [['spinFall',.67,4],['spinFall',.78,4],['pawBoth',.25,2]]) {
+            for (const yaw of [-.75,0,.75]) {
+                const p=petPose(key,clip,t);
+                p.root.yaw+=yaw;
+                const resolved=appearance.resolve(p,clip), m=resolved.model;
+                pads=[];
+                ctx.start(0,0);
+                appearance.draw(ctx,p,{resolved,state:clip,scale:1});
+                const label=key+' '+clip+' '+t+' '+yaw;
+                assert.equal(pads.length,count,label);
+                pads.forEach((a,i)=>{
+                    const leg=m[['legFL','legFR','legBL','legBR'][i]];
+                    assert.ok(Math.cos(a-direction(leg.foot,leg.toe))>.999,label+' foot '+i);
+                    if (clip==='spinFall')
+                        assert.ok(Math.cos(a-direction(m.pelvis,m.chest))>.8,label+' reversed '+i);
+                });
+            }
+        }
+    }
 });
 
 test('birds alternate the two feet, frogs spring from both hind feet and eyes clear the shell',()=>{
@@ -397,6 +543,68 @@ test('birds alternate the two feet, frogs spring from both hind feet and eyes cl
             assert.ok(Math.max(...paw.map(q=>q.y))<=maxRaise[key],key+' overextended '+side);
             assert.ok(hit.z>37 && hit.y<6,key+' '+side+' does not reach the pointer');
         }
+    }
+});
+
+test('wings, webbed feet, claws and short paws fold against the body during a fall',()=>{
+    // The alternate forms replace the generic leg mesh. Inspect the actual
+    // centres sent to the surface renderer, including toes and pincer tips.
+    const limits={duck:[34,30],penguin:[33,33],frog:[34,38],axolotl:[32,30],
+        hermitCrab:[34,30],burgerHamster:[25,26]};
+    for (const [key,[front,rear]] of Object.entries(limits)) {
+        const spec=world.CatRig.ANIMALS[key], original=spec.form;
+        let seen;
+        spec.form=(m,p,t,options)=>{
+            const groups=original(m,p,t,options);
+            for(const {part,list} of groups) {
+                if(part<1 || part>4) continue;
+                seen.add(part);
+                const base=m.belly?.p || (part<3 ? m.chest : m.pelvis);
+                for(const {p:v} of list) {
+                    const d=Math.hypot(v.x-base.x,v.y-base.y,v.z-base.z);
+                    assert.ok(d<=(part<3 ? front : rear),key+' extended limb '+part+' to '+d);
+                }
+            }
+            return groups;
+        };
+        try {
+            for(const phase of [.61,.65,.7,.75,.8]) {
+                seen=new Set();
+                world.samplePet(key,'spinFall',phase,0,false,'',1);
+                assert.equal(seen.size,4,key+' missing a limb group');
+            }
+        } finally {
+            spec.form=original;
+        }
+    }
+});
+
+test('the six alternate forms keep characteristic gestures and a travelling fin wave',()=>{
+    const pose=petPose;
+    const duck=pose('duck','idle',.14);
+    assert.ok(duck.head.pitch>.4 && duck.legFL.y>duck.legFR.y+10);
+    const penguin=pose('penguin','sit',.16);
+    assert.ok(penguin.legFL.y>penguin.legFR.y+20);
+    const frog=pose('frog','run',.095);
+    assert.ok(frog.root.y===0 && frog.root.squash<pose('frog','run',0).root.squash);
+    const crab=pose('hermitCrab','sit',.13);
+    assert.ok(crab.legFL.x<22 && crab.legFR.x> -22);
+    const hamster=pose('burgerHamster','idle',.16);
+    assert.ok(hamster.legFL.y>18 && hamster.legFR.y>18);
+    // The right paw crosses the centre line as the hamster starts spinning.
+    const before=pose('burgerHamster','spinFall',.1145);
+    const after=pose('burgerHamster','spinFall',.1146);
+    assert.ok(distance3D(before.legFR,after.legFR)<.5);
+    let previous;
+    for(let i=0;i<=64;i++) {
+        const tip=world.CatRig.solve(pose('axolotl','pawBoth',i/64)).tail.at(-1);
+        if(previous) assert.ok(distance3D(previous,tip)<7,'fin snapped while tapping');
+        previous=tip;
+    }
+    for (const name of ['walk','run']) {
+        const phases=[0,.25,.5,.75].map(t=>pose('axolotl',name,t).tail.phase);
+        for (let i=1;i<phases.length;i++)
+            assert.ok(Math.abs(phases[i]-phases[i-1]-Math.PI/2)<.001,name+' fin phase');
     }
 });
 
@@ -555,7 +763,7 @@ test('catchlights fade continuously during closing blinks and smiles',()=>{
     }
 });
 
-test('tracking the pointer preserves both iris colours on pets with different eyes',()=>{
+test('tracking the pointer preserves both iris colours on either side of a blink',()=>{
     const paths=vm.runInContext('samplePaths',world);
     const fill=paths.fill;
     const colours=[];
@@ -566,11 +774,11 @@ test('tracking the pointer preserves both iris colours on pets with different ey
     try {
         for(const key of ['japaneseBobtail','persian','borderCollie']) {
             const coat=world.CatRig.COATS[key];
-            for(const x of [-.7,0,.7]) {
+            for(const x of [-.7,0,.7]) for(const phase of [.385,.4,.415,.75]) {
                 colours.length=0;
-                world.samplePet(key,'sit',.75,0,true,'',4,1,-Math.PI/4,false,x,.25,0,0,true);
+                world.samplePet(key,'sit',phase,0,true,'',4,1,-Math.PI/4,false,x,.25,0,0,true);
                 for(const iris of [coat.eyeL||coat.eye,coat.eyeR||coat.eye]) {
-                    assert.ok(colours.includes(iris),key+' lost '+iris+' during gaze');
+                    assert.equal(colours.includes(iris),phase!==.4,key+' '+iris+' gaze at '+phase);
                 }
             }
         }

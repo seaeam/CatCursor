@@ -81,6 +81,7 @@ class Preview {
     std::optional<Shot> latest, requested;
     std::deque<std::pair<Thumb, Shot>> queue;
     std::map<Thumb, Sprite> ready;
+    unsigned revision = 0;
     Frame current{};
     std::thread worker;
     bool stopping = false, failed = false;
@@ -120,6 +121,7 @@ class Preview {
                 if (ready.size() >= 72)
                     ready.clear();
                 ready[key] = std::move(result);
+                ++revision;
             }
         }
     }
@@ -149,9 +151,15 @@ class Preview {
         });
     }
     bool active() const { return worker.joinable(); }
+    unsigned thumbnailRevision() {
+        std::lock_guard<std::mutex> hold(mutex);
+        check(!failed);
+        return revision;
+    }
     void clear() {
         std::lock_guard<std::mutex> hold(mutex);
         queue.clear();
+        ++revision; // A waiting layer must enqueue its missing images again.
         latest.reset();
         requested.reset();
     }

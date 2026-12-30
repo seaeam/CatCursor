@@ -524,7 +524,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR commandLine, int) {
     bool updated = swscanf_s(args.c_str(), L"--updated %lu %d", &parent, &paused) == 2;
     if (updated && !updates::finish(parent))
         return 1;
-    bool test = args == L"--self-test" || args == L"--benchmark" || args == L"--render-settings";
+    bool test = args == L"--self-test" || args == L"--benchmark" || args == L"--benchmark-pets" ||
+                args == L"--benchmark-desktop" || args == L"--render-settings";
     HANDLE single = nullptr;
     if (!test) {
         single = CreateMutex(nullptr, FALSE, L"Local\\CatCursor.Windows");

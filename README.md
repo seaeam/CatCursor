@@ -9,7 +9,7 @@
 <p align="center">
   <a href="#下载">下载 macOS / Windows 版</a> ·
   <a href="https://github.com/seaeam/CatCursor/releases/download/v1.1.0/CatCursor-pets.mp4">动作演示（MP4，40 秒）</a> ·
-  <a href="https://github.com/seaeam/CatCursor/releases/tag/v1.1.0">更新记录</a>
+  <a href="https://github.com/seaeam/CatCursor/releases/latest">更新记录</a>
 </p>
 
 ![黑猫拍鼠标，橘猫转圈，布偶猫睡觉](docs/media/cursor.gif)

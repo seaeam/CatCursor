@@ -21,7 +21,7 @@ if (new Set(clips.map(v=>v[1])).size!==16 || !pets.length || families.some(k=>!t
     pets.some(row=>!families.includes(row[4]))) throw Error('Unexpected macOS catalog');
 const script = ['../../macOS/animals.js','../../Resources/yarn.js','../../macOS/Geometry.js',
   '../../macOS/PetPatterns.js','../../macOS/PetModels.js','../../macOS/PetPresence.js',
-  '../../macOS/Appearance.js','runtime.js'].map(read).join('\n;\n');
+  '../../macOS/Appearance.js','kernels.js','runtime.js'].map(read).join('\n;\n');
 const code = transformSync(script,{target:'es2015',charset:'ascii',format:'iife',legalComments:'none'}).code;
 write('motion.js','this.globalThis=this;\n'+read('compat.js')+'\n'+code);
 write('catalog.h',`#pragma once

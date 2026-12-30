@@ -33,6 +33,7 @@ struct Resource {
 // Only bundled scripts are executable. External data is passed as string values.
 namespace jsrt {
 using Ref = void *;
+using Callback = Ref(CALLBACK *)(Ref, bool, Ref *, unsigned short, void *);
 extern "C" {
 #define JS(name, ...) __declspec(dllimport) int WINAPI Js##name(__VA_ARGS__)
 JS(CreateRuntime, unsigned, void *, Ref *);
@@ -42,6 +43,10 @@ JS(GetGlobalObject, Ref *);
 JS(RunScript, const wchar_t *, uintptr_t, const wchar_t *, Ref *);
 JS(GetPropertyIdFromName, const wchar_t *, Ref *);
 JS(GetProperty, Ref, Ref, Ref *);
+JS(SetProperty, Ref, Ref, Ref, bool);
+JS(CreateFunction, Callback, void *, Ref *);
+JS(NumberToDouble, Ref, double *);
+JS(SetException, Ref);
 JS(CallFunction, Ref, Ref *, unsigned short, Ref *);
 JS(DoubleToNumber, double, Ref *);
 JS(PointerToString, const wchar_t *, size_t, Ref *);
@@ -69,6 +74,11 @@ inline void verify(int code) {
     }
     throw std::runtime_error(error);
 }
+} // namespace jsrt
+
+#include "kernels.h"
+
+namespace jsrt {
 struct Engine {
     Ref runtime = nullptr, context = nullptr, global = nullptr, dispatch = nullptr;
     Engine() = default;
@@ -89,6 +99,12 @@ struct Engine {
         verify(JsAddRef(context, nullptr));
         verify(JsSetCurrentContext(context));
         verify(JsGetGlobalObject(&global));
+        if (resource == 102) {
+            Ref fn, name;
+            verify(JsCreateFunction(runKernel, nullptr, &fn));
+            verify(JsGetPropertyIdFromName(L"petKernel", &name));
+            verify(JsSetProperty(global, name, fn, true));
+        }
         Resource script(resource);
         auto source = wide((const char *)script.p, script.size);
         Ref result = nullptr, id = nullptr;
@@ -119,10 +135,13 @@ struct Engine {
     }
     // Geometry owns the buffers until the next call on this thread.
     template <typename... A> const double *frame(int op, const A &...a) {
+        return commands(call(op, a...));
+    }
+    static const double *commands(Ref result) {
         BYTE *data = nullptr;
         unsigned bytes = 0;
         int kind = 0, element = 0;
-        verify(JsGetTypedArrayStorage(call(op, a...), &data, &bytes, &kind, &element));
+        verify(JsGetTypedArrayStorage(result, &data, &bytes, &kind, &element));
         auto d = reinterpret_cast<const double *>(data);
         check(element == 8 && bytes >= 40 && d[0] >= 5 && d[0] <= bytes / 8);
         return d;

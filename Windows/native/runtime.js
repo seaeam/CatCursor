@@ -19,5 +19,7 @@ globalThis.dispatch = function(op,a,b,c,d,e,f,g,h,i,j,k,l,m,n) {
             } catch (_) { return ''; }
         }
         case 7: appearance.configure(a,!!b,c); return;
+        // Native self-test compares the same pose through both implementations.
+        case 8: CatRig.kernels=a ? accelerated : null; return +!!CatRig.kernels;
     }
 };

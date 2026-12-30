@@ -2,6 +2,84 @@ import Cocoa
 import ServiceManagement
 import SwiftUI
 
+// Match Windows/native/diagnostics.h. Time the controller, VM bridge and
+// native drawing in series at desktop size, without window composition.
+func benchmarkPets() throws {
+  let motion = Motion()
+  let dt = 1.0 / 120
+  let clock = ProcessInfo.processInfo
+  let bounds = CGRect(x: 0, y: 0, width: 300, height: 300)
+  func layer() -> CGContext {
+    let g = CGContext(
+      data: nil, width: 600, height: 600, bitsPerComponent: 8, bytesPerRow: 0,
+      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    g.translateBy(x: 0, y: 600)
+    g.scaleBy(x: 2, y: -2)
+    return g
+  }
+  let body = layer(), ball = layer()
+  func paint(_ data: [Double], in g: CGContext) {
+    g.clear(bounds)
+    Drawing.render(data, in: g)
+    g.flush()
+  }
+  print("pet\tmode\tsamples\tp50_ms\tp95_ms\tmax_ms\tover_120hz\tover_60hz")
+  for pet in Pet.all {
+    motion.configure(coat: pet.key, shading: true, color: "")
+    func report(_ mode: String, _ times: [Double]) {
+      let ms = times.sorted()
+      let values = [ms[ms.count / 2], ms[ms.count * 95 / 100], ms.last!]
+      let stats = values.map { String(format: "%.3f", $0) }.joined(separator: "\t")
+      print(pet.key, mode, ms.count, stats, ms.filter { $0 > 1000.0 / 120 }.count,
+            ms.filter { $0 > 1000.0 / 60 }.count, separator: "\t")
+    }
+    func frame(_ ms: Double, _ x: Double, _ y: Double, _ command: String) throws -> Double {
+      try autoreleasepool {
+        let start = clock.systemUptime
+        motion.move(x: x, y: y, time: ms / 1000)
+        let (a, b) = try motion.next([
+          ms, dt, x, y, 1600, 900, pet.key, Pet.mediumScale, command, 0, 0, 2, false,
+        ])
+        guard a.count > 5, (b.count > 5) == (command == "drag") else {
+          throw CocoaError(.fileReadCorruptFile)
+        }
+        paint(a, in: body)
+        if b.count > 5 { paint(b, in: ball) }
+        return (clock.systemUptime - start) * 1000
+      }
+    }
+    // Each pass starts cold, then follows the same turns, walks and runs.
+    for command in ["", "drag"] {
+      motion.reset()
+      var times = [Double]()
+      for i in 0..<220 {
+        let t = Double(i) * dt
+        let elapsed = try frame(1000 * t, 800 + 135 * sin(t * 4), 450 + 36 * cos(t * 2), command)
+        if i >= 60 { times.append(elapsed) }
+      }
+      report(command.isEmpty ? "follow" : "drag_yarn", times)
+    }
+    var all = [Double]()
+    for (key, _) in motionClips {
+      motion.reset()
+      let clip = try motion.clipInfo(key)
+      let duration = 1000 * clip.duration
+      let step = duration / Double(clip.loop ? clip.frames : clip.frames - 1)
+      // Start the menu action outside the timer and sample its source frames.
+      _ = try frame(0, 900, 450, "preview:" + key)
+      var times = [Double]()
+      for i in 0..<clip.frames {
+        times.append(try frame(min(step * Double(i), duration - 0.000001), 900, 450, ""))
+      }
+      report(key, times)
+      all.append(contentsOf: times)
+    }
+    report("all_clips", all)
+    fflush(stdout)
+  }
+}
+
 extension App {
   private func testCursorPresence() {
     var state = CursorPresence()
@@ -583,6 +661,32 @@ extension App {
     print("Eye and head tracking at 30, 60, 120 Hz OK")
   }
 
+  private func testBlink(_ motion: Motion) throws {
+    // Crop both eyes at 4×. The bobtail's different irises let us check the far eye independently.
+    for phase in [0.285, 0.30, 0.315] {
+      let paths = try motion.sample(
+        coat: "japaneseBobtail", clip: "idle", phase: phase, facing: 0,
+        shading: true, color: "", detail: 4, yaw: -.pi / 4)
+      let g = CGContext(
+        data: nil, width: 128, height: 80, bitsPerComponent: 8, bytesPerRow: 512,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue)!
+      g.scaleBy(x: 4, y: -4)
+      g.translateBy(x: 42, y: 30)
+      Drawing.render(paths, in: g)
+      let pixels = UnsafeBufferPointer(
+        start: g.data!.assumingMemoryBound(to: UInt32.self), count: g.width * g.height)
+      for iris: UInt32 in [0xEEB250FF, 0x91CCAAFF] {
+        let count = withExtendedLifetime(g) { pixels.lazy.filter { $0 == iris.bigEndian }.count }
+        guard phase == 0.30 ? count == 0 : count >= 16 else {
+          print("Unexpected iris coverage", phase, String(iris, radix: 16), count)
+          exit(1)
+        }
+      }
+    }
+    print("Both irises through a natural blink OK")
+  }
+
   private func testEmptyClip() {
     let g = CGContext(
       data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 64,
@@ -1022,6 +1126,7 @@ extension App {
       testBusyCursor()
       let motion = Motion()
       try testClips(motion)
+      try testBlink(motion)
       if args.contains("--all-poses") {
         try testFullScreenCorners()
         try testAllPoses()

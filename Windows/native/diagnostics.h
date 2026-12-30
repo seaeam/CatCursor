@@ -7,6 +7,27 @@
 // Exercise the actual embedded VM and renderer without registering shortcuts,
 // replacing cursors, playing sounds or writing to the user's preferences.
 namespace test {
+struct Timer {
+    HANDLE handle = CreateWaitableTimerEx(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                          TIMER_ALL_ACCESS);
+    Timer() {
+        if (!handle)
+            handle = CreateWaitableTimer(nullptr, FALSE, nullptr);
+        check(handle != nullptr);
+    }
+    ~Timer() { CloseHandle(handle); }
+    void wait(double remaining, bool messages = false) {
+        if (remaining <= 0)
+            return;
+        LARGE_INTEGER due;
+        due.QuadPart = -std::max(1LL, (long long)ceil(remaining * 1e7));
+        check(SetWaitableTimer(handle, &due, 0, nullptr, nullptr, FALSE) != FALSE);
+        if (messages)
+            MsgWaitForMultipleObjects(1, &handle, FALSE, 30, QS_POSTMESSAGE);
+        else
+            WaitForSingleObject(handle, 100);
+    }
+};
 struct Timing {
     std::vector<double> ms;
     void add(double start) { ms.push_back((now() - start) * 1000); }
@@ -31,11 +52,7 @@ inline void interactive(std::ostream &log) {
     Timing gaze, panels, delivered;
     unsigned previous = 0;
     int frames = 0;
-    auto timer =
-        CreateWaitableTimerEx(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-    if (!timer)
-        timer = CreateWaitableTimer(nullptr, FALSE, nullptr);
-    check(timer != nullptr);
+    Timer timer;
     for (int i = 0; i < 340; i++) {
         double a = now();
         switch (i) {
@@ -87,15 +104,8 @@ inline void interactive(std::ostream &log) {
         }
         if (i == 0)
             log << "interactive_first_ui_ms=" << (end - start) * 1000 << std::endl;
-        double remaining = 1. / 60 - (now() - a);
-        if (remaining > 0) {
-            LARGE_INTEGER due;
-            due.QuadPart = -std::max(1LL, (long long)ceil(remaining * 1e7));
-            check(SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE) != FALSE);
-            WaitForSingleObject(timer, 100);
-        }
+        timer.wait(1. / 60 - (now() - a));
     }
-    CloseHandle(timer);
     check(!delivered.ms.empty() && v.cfg.pet == 10 && v.cfg.volume >= 90 && !v.cfg.sounds);
     log << "interactive_first_pet_ms=" << (first - start) * 1000 << " distinct_poses=" << frames << std::endl;
     gaze.report(log, "ui_gaze");
@@ -104,10 +114,11 @@ inline void interactive(std::ostream &log) {
 }
 // Measure simultaneous settings + desktop delivery including layered updates.
 // The test windows are off the virtual desktop and cannot receive input.
-inline void combined(std::ostream &log, HINSTANCE instance) {
+inline void combined(std::ostream &log, HINSTANCE instance, bool threaded = false) {
     ui::Window v;
     v.create(instance);
-    v.init(true);
+    if (!threaded)
+        v.init(true);
     v.cfg.zh = false;
     Desktop desktop;
     Config cfg;
@@ -121,12 +132,71 @@ inline void combined(std::ostream &log, HINSTANCE instance) {
     desktop.area = {left, -3000, left + 1600, -2100};
     desktop.start(v.hwnd);
     Timing submit, intervals, settings;
-    auto timer =
-        CreateWaitableTimerEx(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-    if (!timer)
-        timer = CreateWaitableTimer(nullptr, FALSE, nullptr);
-    check(timer != nullptr);
+    Timer timer;
     double start = now(), last = 0, nextUi = 0, nextDesktop = 0;
+    auto change = [](ui::Window &panel, double t, int &phase) {
+        if (int(t) != phase) {
+            phase = int(t);
+            switch (phase) {
+            case 1:
+                panel.open(ui::Pets);
+                break;
+            case 2:
+                panel.activate(ui::Group + 4);
+                break;
+            case 3:
+                panel.activate(ui::Pet + 10);
+                break;
+            case 4:
+                panel.open(ui::States);
+                break;
+            case 5:
+                panel.open(ui::Settings);
+                panel.activate(ui::Tab + 2);
+                break;
+            case 6:
+                panel.open(ui::None);
+                break;
+            }
+        }
+    };
+    auto pointer = [left](double t) {
+        return POINT{LONG(left + 680 + 320 * cos(t * 3)), LONG(-2600 + 240 * sin(t * 3))};
+    };
+    auto drawPanel = [left, &settings](ui::Window &panel, POINT p, double t) {
+        double a = now();
+        panel.render(t, {float(p.x - left - 100), float(p.y + 3000)});
+        if (t > 1)
+            settings.add(a);
+    };
+    // Keep the original single-loop stress test comparable. The separate
+    // run mirrors App::init: only the desktop thread presents the layers.
+    std::future<void> panelTask;
+    if (threaded) {
+        nextUi = 7;
+        panelTask = std::async(std::launch::async, [&, w = v.frame.w, h = v.frame.h] {
+            struct Apartment {
+                Apartment() { check(SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))); }
+                ~Apartment() { CoUninitialize(); }
+            } apartment;
+            Timer wake;
+            ui::Window panel;
+            panel.init(true);
+            panel.layout(w, h);
+            panel.cfg.zh = false;
+            int phase = -1;
+            double deadline = 0;
+            for (;;) {
+                double t = now() - start;
+                if (t >= 7)
+                    break;
+                change(panel, t, phase);
+                drawPanel(panel, pointer(t), t);
+                deadline = ui::nextFrame(deadline, t, 1. / 60);
+                wake.wait(deadline - (now() - start));
+            }
+        });
+    }
     int phase = -1;
     for (;;) {
         MSG msg;
@@ -142,64 +212,128 @@ inline void combined(std::ostream &log, HINSTANCE instance) {
         double t = now() - start;
         if (t >= 7)
             break;
-        if (int(t) != phase) {
-            phase = int(t);
-            switch (phase) {
-            case 1:
-                v.open(ui::Pets);
-                break;
-            case 2:
-                v.activate(ui::Group + 4);
-                break;
-            case 3:
-                v.activate(ui::Pet + 10);
-                cfg.pet = 10;
-                desktop.reset();
-                break;
-            case 4:
-                v.open(ui::States);
-                break;
-            case 5:
-                v.open(ui::Settings);
-                v.activate(ui::Tab + 2);
-                break;
-            case 6:
-                v.open(ui::None);
-                break;
-            }
+        if (!threaded)
+            change(v, t, phase);
+        if (t >= 3 && cfg.pet != 10) {
+            cfg.pet = 10;
+            desktop.reset();
         }
-        POINT p{LONG(left + 680 + 320 * cos(t * 3)), LONG(-2600 + 240 * sin(t * 3))};
+        POINT p = pointer(t);
         if (t >= nextDesktop && !desktop.working) {
             double a = now();
-            desktop.request(cfg, p, t, phase == 1 ? L"drag" : phase == 2 ? L"drop" : L"", false);
+            desktop.request(cfg, p, t, int(t) == 1 ? L"drag" : int(t) == 2 ? L"drop" : L"", false);
             if (t > 1)
                 submit.add(a);
-            nextDesktop = t + 1. / 120;
+            nextDesktop = threaded ? ui::nextFrame(nextDesktop, t, 1. / 120) : t + 1. / 120;
         }
         if (t >= nextUi) {
-            double a = now();
-            v.render(t, {float(p.x - left - 100), float(p.y + 3000)});
-            if (t > 1)
-                settings.add(a);
+            drawPanel(v, p, t);
             nextUi = t + 1. / 60;
         }
         double remaining = std::min(nextUi, desktop.working ? nextUi : nextDesktop) - (now() - start);
-        if (remaining > 0) {
-            LARGE_INTEGER due;
-            due.QuadPart = -std::max(1LL, (long long)ceil(remaining * 1e7));
-            check(SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE) != FALSE);
-            MsgWaitForMultipleObjects(1, &timer, FALSE, 30, QS_POSTMESSAGE);
-        }
+        timer.wait(remaining, true);
     }
+    if (threaded)
+        panelTask.get();
     desktop.stop();
-    CloseHandle(timer);
     for (HWND hwnd : {desktop.body.hwnd, desktop.ball.hwnd, v.hwnd})
         DestroyWindow(hwnd);
     check(!submit.ms.empty() && !intervals.ms.empty() && !settings.ms.empty());
-    log << "Concurrent load, offscreen Windows layers, after one second warmup" << std::endl;
+    log << (threaded ? "Separate panel thread, " : "Shared message loop, ")
+        << "Concurrent load, offscreen Windows layers, after one second warmup" << std::endl;
     submit.report(log, "submit");
     settings.report(log, "compose_ui");
     intervals.report(log, "desktop_interval");
+}
+// Same trajectory and clip phases as macOS/Tests.swift, at 100% Windows DPI.
+// Include the controller, JSRT bridge and native painting, without presenting.
+inline void benchmarkPets() {
+    std::ofstream log("benchmark-pets.txt");
+    std::ofstream stages("benchmark-stages.tsv");
+    check(log.good() && stages.good());
+    stages << std::fixed << std::setprecision(6)
+           << "pet\tmode\tframe\tmodel_ms\tbuffer_ms\tpaint_ms\ttotal_ms\n";
+    log << std::fixed << std::setprecision(3)
+        << "pet\tmode\tsamples\tp50_ms\tp95_ms\tmax_ms\tover_120hz\tover_60hz\n";
+    Motion vm;
+    vm.init();
+    draw::Painter painter;
+    draw::Surface body, ball;
+    body.resize(300, 300);
+    ball.resize(300, 300);
+    constexpr double dt = 1. / 120;
+    for (const auto &pet : animals) {
+        struct Sample {
+            double model, buffer, paint, total;
+        };
+        std::vector<Sample> samples;
+        samples.reserve(220);
+        auto report = [&](const std::string &mode, Timing &times) {
+            auto &ms = times.ms;
+            // Retain the unsorted, measured frames only. Writing after each
+            // series keeps file I/O outside the timed interval.
+            if (mode != "all_clips") {
+                for (size_t j = 0; j < ms.size(); ++j) {
+                    const auto &s = samples[samples.size() - ms.size() + j];
+                    stages << ascii(pet.key) << '\t' << mode << '\t' << j << '\t' << s.model << '\t'
+                           << s.buffer << '\t' << s.paint << '\t' << s.total << '\n';
+                }
+                samples.clear();
+            }
+            std::sort(ms.begin(), ms.end());
+            auto over = [&](int hz) { return ms.end() - std::upper_bound(ms.begin(), ms.end(), 1000. / hz); };
+            log << ascii(pet.key) << '\t' << mode << '\t' << ms.size() << '\t' << ms[ms.size() / 2] << '\t'
+                << ms[ms.size() * 95 / 100] << '\t' << ms.back() << '\t' << over(120) << '\t' << over(60)
+                << '\n';
+        };
+        auto frame = [&](double ms, double x, double y, const wstring &command) {
+            double start = now();
+            vm.call(3, x, y, ms);
+            auto result = vm.call(1, ms, dt, x, y, 1600, 900, pet.key, .95, command, 1, 0);
+            double generated = now();
+            auto d = vm.commands(result);
+            check(d[0] > 5);
+            double obtained = now();
+            painter.paint(body, d, 0, 0, 1);
+            double painted = now();
+            auto yarn = vm.frame(2);
+            check((yarn[0] > 5) == (command == L"drag"));
+            double fetched = now();
+            if (yarn[0] > 5)
+                painter.paint(ball, yarn, 0, 0, 1);
+            double end = now();
+            samples.push_back({(generated - start) * 1000,
+                               ((obtained - generated) + (fetched - painted)) * 1000,
+                               ((painted - obtained) + (end - fetched)) * 1000, (end - start) * 1000});
+            return samples.back().total;
+        };
+        for (const wstring command : {L"", L"drag"}) {
+            vm.call(0, pet.key, true, L"");
+            Timing times;
+            for (int i = 0; i < 220; ++i) {
+                double t = i * dt;
+                double elapsed = frame(1000 * t, 800 + 135 * sin(t * 4), 450 + 36 * cos(t * 2), command);
+                if (i >= 60)
+                    times.ms.push_back(elapsed);
+            }
+            report(command.empty() ? "follow" : "drag_yarn", times);
+        }
+        Timing all;
+        for (const auto &clip : clips) {
+            vm.call(0, pet.key, true, L"");
+            double duration = 1000 * clip.duration;
+            double step = duration / (clip.loop ? clip.frames : clip.frames - 1);
+            frame(0, 900, 450, wstring(L"preview:") + clip.key);
+            Timing times;
+            for (int i = 0; i < clip.frames; ++i)
+                times.ms.push_back(frame(std::min(step * i, duration - .000001), 900, 450, L""));
+            report(ascii(clip.key), times);
+            all.ms.insert(all.ms.end(), times.ms.begin(), times.ms.end());
+        }
+        report("all_clips", all);
+        log.flush();
+        check(log.good() && stages.good());
+    }
 }
 inline void benchmark(HINSTANCE instance) {
     std::ofstream log("benchmark.txt");
@@ -387,6 +521,34 @@ inline void selfTest(ui::Window &v, HINSTANCE instance) {
     auto turned = idle.sample(v.vm, still);
     require(turned[0] != expected[0] || !std::equal(expected.begin(), expected.end(), turned), "cached gaze");
     log << "Idle cache and gaze invalidation passed" << std::endl;
+    // The JS-only parity suite cannot exercise JSRT's native callbacks.
+    // Compare the actual command streams, including packed lighting samples.
+    auto accelerate = [&](bool on) {
+        double active = 0;
+        jsrt::verify(jsrt::JsNumberToDouble(v.vm.call(8, int(on)), &active));
+        require(active == int(on), "motion kernels unavailable");
+    };
+    for (const auto &animal : animals) {
+        for (int detail : {1, 2, 4}) {
+            auto sample = [&] {
+                return v.vm.frame(5, animal.key, detail == 4 ? L"spinFall" : L"walk", .67, 0, detail != 2,
+                                  L"", 1, 0, 0, 0, 0, 0, detail);
+            };
+            accelerate(false);
+            const double *reference = sample();
+            std::vector<double> original(reference, reference + size_t(reference[0]));
+            accelerate(true);
+            const double *actual = sample();
+            for (size_t i = 0; i < original.size(); ++i) {
+                if (original[i] == actual[i])
+                    continue;
+                log << ascii(animal.key) << " detail " << detail << " at " << i << " of " << original.size()
+                    << ": " << std::setprecision(17) << original[i] << " vs " << actual[i] << std::endl;
+                require(false, "native motion command mismatch");
+            }
+        }
+    }
+    log << "Native and JS motion commands agree at 1x, 2x and 4x" << std::endl;
     // The rig fills a contour, saves the state, then reuses it as a clip.
     // An identity translation forces a fresh rasterization for comparison.
     std::vector<double> contour{0, 0, 0, 0, 0, 7, 18, 11.25, 12.5, 80.5, 80.5,
@@ -398,6 +560,23 @@ inline void selfTest(ui::Window &v, HINSTANCE instance) {
     contour[0] = double(contour.size());
     v.painter.paint(sprite, contour.data(), 0, 0, 1);
     require(std::equal(clipped.begin(), clipped.end(), sprite.pixels), "clip coverage reuse");
+    // Count visible iris pixels in the final BGRA preview, after the lids and highlights.
+    for (bool shaded : {false, true}) {
+        for (double phase : {.285, .30, .315}) {
+            ui::Shot blink{petIndex(L"japaneseBobtail"), 0, 2, shaded, L"", phase, 0};
+            blink.draw(v.vm, v.painter, sprite);
+            for (int iris : {0x91CCAA, 0xEEB250}) {
+                int visible = 0;
+                for (int i = 0; i < sprite.w * sprite.h; ++i) {
+                    const auto *p = sprite.pixels + 4 * i;
+                    if (p[3] == 255 && ((p[2] << 16) | (p[1] << 8) | p[0]) == iris)
+                        ++visible;
+                }
+                require(phase == .30 ? visible == 0 : visible >= 3, "Japanese Bobtail blink iris");
+            }
+        }
+    }
+    log << "Japanese Bobtail blink colours passed" << std::endl;
     for (auto &a : animals) {
         int count = 0;
         for (auto &clip : clips) {
@@ -546,8 +725,22 @@ inline void selfTest(ui::Window &v, HINSTANCE instance) {
             require(match != v.hits.end() && match->rect.Height > 85, "pet visible in drawer");
         }
     }
+    v.snapshot = v.reduced = false;
     click(771, 547);
     require(v.cfg.pet == petIndex(L"tiger") && v.playing < 0, "last wild pet");
+    require(v.controlsDirty && v.lifting.size() == 2 && v.card.valid, "only the two selected cells move");
+    for (int i = 0; i < 100 && (v.controlsDirty || v.dirty); ++i)
+        advance();
+    require(!v.controlsDirty && !v.dirty, "pet selection must settle");
+    // Compare the settled overlay to a complete redraw at the same scale.
+    auto &card = v.liveCard;
+    std::vector<BYTE> settled(card.pixels, card.pixels + 4 * card.w * card.h);
+    v.snapshot = v.reduced = true;
+    v.invalidate();
+    advance();
+    require(v.lifting.empty() && std::equal(settled.begin(), settled.end(), card.pixels),
+            "cached selection differs from full card");
+    log << "Selection animation and cached card agree with full redraw" << std::endl;
     v.wheel(v.maxScroll);
     v.render(0, {});
     click(649, 499);
@@ -679,6 +872,16 @@ inline void selfTest(ui::Window &v, HINSTANCE instance) {
 }
 } // namespace test
 inline void diagnostics(HINSTANCE instance, const wstring &arg) {
+    if (arg == L"--benchmark-desktop") {
+        std::ofstream log("benchmark-desktop.txt");
+        log << std::fixed << std::setprecision(2);
+        test::combined(log, instance, true);
+        return;
+    }
+    if (arg == L"--benchmark-pets") {
+        test::benchmarkPets();
+        return;
+    }
     if (arg == L"--benchmark") {
         test::benchmark(instance);
         return;

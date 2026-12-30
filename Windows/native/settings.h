@@ -19,9 +19,17 @@ struct SettingsView : Controls {
         std::vector<Hit> hits;
         Overlays overlays;
         bool valid = false;
+        bool waiting = false;
+        unsigned revision = 0;
         int hover = -1, pressed = -1, focus = -1;
     };
     Part top, strip, info, card;
+    struct PetCell {
+        int pet;
+        float x, y;
+        bool compact;
+    };
+    std::vector<PetCell> lifting;
     Surface liveCard, previousCard;
     static RectF cardBounds() { return {589, 74, 358, 560}; }
     bool controlsDirty = false;
@@ -79,9 +87,14 @@ struct SettingsView : Controls {
             return 0;
         };
         if (!part.valid || part.hover != relevant(hover) || part.pressed != relevant(pressed) ||
-            part.focus != relevant(focus)) {
+            part.focus != relevant(focus) ||
+            (part.waiting && part.revision != preview.thumbnailRevision())) {
             bool moving = animating, waiting = pending;
             animating = pending = false;
+            // Take the revision before drawing. A thumbnail could finish
+            // between its first lookup and the end of this layer.
+            if (preview.active())
+                part.revision = preview.thumbnailRevision();
             int w = int(ceilf(scale * bounds.Width)), h = int(ceilf(scale * bounds.Height));
             layer.resize(w, h);
             g = layer.canvas.get();
@@ -90,6 +103,8 @@ struct SettingsView : Controls {
             g->TranslateTransform(-bounds.X, -bounds.Y);
             g->SetInterpolationMode(InterpolationModeHighQualityBicubic);
             if (&part == &card) {
+                controlsDirty = true;
+                lifting.clear();
                 if (drawerPaper.w != w || drawerPaper.h != h) {
                     drawerPaper.resize(w, h);
                     // Soft contact shadow evaluated once per window size.
@@ -126,11 +141,13 @@ struct SettingsView : Controls {
             part.hover = relevant(hover);
             part.pressed = relevant(pressed);
             part.focus = relevant(focus);
-            part.valid = !pending && !animating;
+            part.waiting = pending && preview.active();
+            part.valid = !animating && (!pending || part.waiting);
             animating |= moving;
             pending |= waiting;
             g = background.canvas.get();
         }
+        pending |= part.waiting;
         for (auto h : part.hits) {
             h.rect.X += dx;
             hits.push_back(h);
@@ -160,6 +177,23 @@ struct SettingsView : Controls {
         g->ScaleTransform(scale, scale);
         g->TranslateTransform(-cardBounds().X, -cardBounds().Y);
         animating = false;
+        // Only the newly selected and deselected cells move. Keep the
+        // stationary thumbnails in the card at their original resolution.
+        bool missing = false;
+        if (!lifting.empty()) {
+            auto state = g->Save();
+            g->SetInterpolationMode(InterpolationModeHighQualityBicubic);
+            clipTop = 211;
+            clipPage();
+            bool waiting = pending;
+            pending = false;
+            for (const auto &cell : lifting)
+                petCell(cell);
+            missing = pending;
+            pending = waiting;
+            offsetY = clipTop = 0;
+            g->Restore(state);
+        }
         for (const auto &s : card.overlays.segments)
             if (!s.clip)
                 segment(s.first, s.index, s.rect, s.names);
@@ -199,7 +233,7 @@ struct SettingsView : Controls {
                 }
             }
         }
-        controlsDirty = animating;
+        controlsDirty = animating || missing;
     }
 
     int drawer = 0, lastDrawer = 0, tab = 0, family = 0, playing = -1;
@@ -445,6 +479,22 @@ struct SettingsView : Controls {
             tr(L"隐藏后重新打开应用即可返回设置", L"Reopen the app if the icon is hidden"), cfg.icon);
         maxScroll = 117 + dy;
     }
+    void petCell(PetCell cell) {
+        auto [i, x, y, compact] = cell;
+        bool chosen = i == cfg.pet;
+        float lift = spring(Pet + i, chosen ? 1.f : 0.f);
+        oval(x, y + (compact ? 22 : 27), 77, compact ? 23 : 29,
+             mix(gray, gold, std::clamp(lift, 0.f, 1.f)));
+        picture(i, 3, x + 4, y + 2 - 3 * lift, .57f);
+        const wstring name = cfg.name(i);
+        const auto space = name.find(L' ');
+        float textY = y + (compact ? 44 : 56);
+        if (name.size() > 12 && space != wstring::npos) {
+            label(name.substr(0, space), x - 46, textY, 92, 12.6f, chosen, black, true);
+            label(name.substr(space + 1), x - 46, textY + 14, 92, 12.6f, chosen, black, true);
+        } else
+            label(name, x - 46, textY, 92, 12.6f, chosen, black, true);
+    }
     void petsPage() {
         const auto count = std::count_if(std::begin(animals), std::end(animals),
                                          [this](const auto &pet) { return pet.family == family; });
@@ -454,20 +504,13 @@ struct SettingsView : Controls {
         for (int i = 0; i < int(std::size(animals)); i++)
             if (familyOf(i) == family) {
                 float x = 671.5f + 98.8f * (n % 3), y = (compact ? 247.f : 256.f) + step * (n / 3);
-                bool chosen = i == cfg.pet;
                 hit(Pet + i, {x - 45, y - (compact ? 34.f : 37.f), 90, step - 1});
-                float lift = spring(Pet + i, chosen ? 1.f : 0.f);
-                oval(x, y + (compact ? 22 : 27), 77, compact ? 23 : 29,
-                     mix(gray, gold, std::clamp(lift, 0.f, 1.f)));
-                picture(i, 3, x + 4, y + 2 - 3 * lift, .57f);
-                const wstring name = cfg.name(i);
-                const auto space = name.find(L' ');
-                float textY = y + (compact ? 44 : 56);
-                if (name.size() > 12 && space != wstring::npos) {
-                    label(name.substr(0, space), x - 46, textY, 92, 12.6f, chosen, black, true);
-                    label(name.substr(space + 1), x - 46, textY + 14, 92, 12.6f, chosen, black, true);
-                } else
-                    label(name, x - 46, textY, 92, 12.6f, chosen, black, true);
+                auto it = springs.find(Pet + i);
+                if (!snapshot && !reduced && it != springs.end() &&
+                    (it->second.x != (i == cfg.pet ? 1. : 0.) || it->second.v))
+                    lifting.push_back({i, x, y, compact});
+                else
+                    petCell({i, x, y, compact});
                 ++n;
             }
         float d = step * ((n - 1) / 3) - (compact ? 21 : 0);
@@ -489,7 +532,7 @@ struct SettingsView : Controls {
               680, 575 + d, 83, 13.5f, orig);
         if (!orig)
             oval(796, 575 + d, 28, 28, cfg.rgb());
-        else {
+        else if (561 + d + offsetY < 621 && 589 + d + offsetY > clipTop - 2) {
             int spectrum[] = {0xec285e, 0xf75322, 0xecc32a, 0x20c680, 0x1ca5ef, 0x613cfa, 0xec285e};
             for (int k = 0; k < 72; k++) {
                 SolidBrush b(ink(mix(spectrum[k / 12], spectrum[k / 12 + 1], (k % 12) / 12.f)));
@@ -518,8 +561,15 @@ struct SettingsView : Controls {
         }
         maxScroll = 124;
     }
+    void clipPage() {
+        GraphicsPath p;
+        rounded(p, {609, 84, 323, 535}, 28);
+        g->SetClip(&p, CombineModeIntersect);
+        g->SetClip(RectF(624, clipTop, 293, 619 - clipTop), CombineModeIntersect);
+        offsetY = -scrollPos;
+        g->TranslateTransform(0, offsetY);
+    }
     void panel(int id) {
-        RectF r(609, 84, 323, 535);
         label(id == Pets     ? tr(L"选择你的宠物", L"Choose your animal")
               : id == States ? tr(L"全部动作", L"All states")
                              : tr(L"设置", L"Settings"),
@@ -538,13 +588,8 @@ struct SettingsView : Controls {
         }
         auto state = g->Save();
         clipTop = id == States ? 159.f : 211.f;
-        GraphicsPath p;
-        rounded(p, r, 28);
-        g->SetClip(&p, CombineModeIntersect);
-        g->SetClip(RectF(624, clipTop, 293, 619 - clipTop), CombineModeIntersect);
         scrollPos = spring(-2, scrollTarget, {.32, .87});
-        offsetY = -scrollPos;
-        g->TranslateTransform(0, offsetY);
+        clipPage();
         maxScroll = 0;
         if (id == States)
             statesPage();
@@ -628,10 +673,13 @@ struct SettingsView : Controls {
         bool full = dirty;
         if (dirty)
             decorate();
+        // A moving drawer needs the same card at a different position.
+        // Recompose it only if its content or controls changed.
         bool paintCard = (full || controlsDirty) && lastDrawer && progress > 0;
-        controlsDirty = false;
-        if (paintCard)
+        if (paintCard && (controlsDirty || transitionTop))
             composeCard();
+        else
+            controlsDirty = false;
         bool frozen = snapshot || reduced || cfg.paused;
         int clip = playing < 0 ? 3 : playing;
         double phase = frozen ? .75 : floor(fmod(3 + time, 4.) * 30) / 120, weight = 1;

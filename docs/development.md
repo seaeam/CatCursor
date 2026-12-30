@@ -65,9 +65,12 @@ node --test Tests/motion.test.cjs Tests/windows-parity.cjs Tests/version.test.cj
 "dist/猫猫光标.app/Contents/MacOS/CatCursor" --benchmark-pointer
 "dist/猫猫光标.app/Contents/MacOS/CatCursor" --benchmark-drag
 "dist/猫猫光标.app/Contents/MacOS/CatCursor" --benchmark-settings
+"dist/猫猫光标.app/Contents/MacOS/CatCursor" --benchmark-pets > dist/benchmark-pets.tsv
 ```
 
 加上 `--all-poses` 会按设置窗口的实际预览尺寸，逐帧渲染 36 种宠物的 16 个动作，共 16,056 帧。遇到无效数据、空帧或画面碰到预览边缘时，测试会报出宠物、动作和帧序号并退出。尾巴、耳朵和四肢的遮挡关系还需要看动作图确认。
+
+`--benchmark-pets` 逐只测量跟随、拖动毛线球和每个动作，输出制表符分隔的耗时数据。跟随和拖动按 120 Hz 输入，预热后各采样 160 帧。`all_clips` 汇总 16 个动作的 446 帧。耗时包括动作计算、绘图指令传递和原生离屏绘制。最后两列统计超过 8.33 和 16.67 毫秒预算的帧数，实际显示还受窗口合成和屏幕刷新影响。
 
 `--test-controls` 使用临时偏好设置，检查音量和不透明度滑块的拖动数值以及窗口位置。进行性能测试时请保持显示器唤醒。`--benchmark-pointer` 模拟连续移动，分别输出标记窗口的位置更新间隔和宠物帧率，不包含物理鼠标与显示器的输入输出延迟。设置性能测试会在模拟拖动时切换动物、动作、设置和语言，记录主线程显示回调间隔和大图预览的首次绘制时间。回调频率反映主线程的响应情况，单个宠物动画可以采用不同的帧率。
 

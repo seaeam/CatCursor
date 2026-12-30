@@ -1,5 +1,29 @@
 # 更新日志
 
+## [1.1.1] - 2026-12-30
+
+### 宠物动作与表情
+
+- 调整了 24 只新宠物的动作。鼠标突然转向时，长尾巴会顺着惯性摆回来，短尾巴只轻轻晃动。翻倒时，短腿宠物会收起四肢，鸭子和企鹅会把翅膀贴近身体。
+- 修复了眨眼时眼珠提前消失、睁眼后才重新出现的问题。现在眼皮会逐渐遮住眼珠，日本短尾猫的两只眼睛也能保留各自的颜色。
+- 修正了抬爪和翻倒时肉垫的朝向，小趾垫会跟着脚尖转动。
+
+### Windows 性能
+
+- 加快了轮廓、遮挡和光影计算，减少鼠标跟随、拖动毛线球和播放动作时的卡顿，保留原有画面精度。
+- 切换宠物时复用静止的缩略图，设置面板滑动时复用已经画好的控件。
+
+### 下载与升级
+
+已安装的用户可以在「设置 → 通用」点「检查更新」，再点「立即更新」。手动替换前请先退出旧版。
+
+| 系统 | 选择机型下载 |
+| --- | --- |
+| macOS 14 或更新版本 | [Apple 芯片](https://github.com/seaeam/CatCursor/releases/download/v1.1.1/CatCursor-macOS-Apple-Silicon-arm64.dmg) · [Intel 芯片](https://github.com/seaeam/CatCursor/releases/download/v1.1.1/CatCursor-macOS-Intel-x86_64.dmg) |
+| Windows 10 版本 2004 起、Windows 11 | [Intel / AMD 64 位](https://github.com/seaeam/CatCursor/releases/download/v1.1.1/CatCursor-Windows-x64.exe) · [Windows 10 32 位](https://github.com/seaeam/CatCursor/releases/download/v1.1.1/CatCursor-Windows-x86.exe) · [Windows 11 ARM64](https://github.com/seaeam/CatCursor/releases/download/v1.1.1/CatCursor-Windows-arm64.exe) |
+
+Mac 打开 DMG，把「猫猫光标」拖入「应用程序」。Windows 保存 EXE 后双击运行。macOS 版使用本地签名，未经 Apple 公证，Windows 版未签名。可用 [SHA256SUMS](https://github.com/seaeam/CatCursor/releases/download/v1.1.1/SHA256SUMS) 核对安装包。
+
 ## [1.1.0] - 2026-12-30
 
 ### 新增 24 只宠物

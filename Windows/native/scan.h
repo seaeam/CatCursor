@@ -8,11 +8,6 @@ struct Coverage {
     int left = 0, top = 0, right = 0, bottom = 0;
     std::vector<BYTE> pixels;
     int stride() const { return right - left; }
-    BYTE at(int x, int y) const {
-        if (x < left || x >= right || y < top || y >= bottom)
-            return 0;
-        return pixels[(y - top) * stride() + x - left];
-    }
 };
 struct Scan {
     static constexpr int rows = 8;
@@ -24,6 +19,7 @@ struct Scan {
     std::vector<float> areas;
     std::vector<PointF> points;
     std::vector<BYTE> types;
+    Matrix transform;
     int begin = 0, end = 0;
     void line(PointF a, PointF b) {
         int sign = 1;
@@ -70,18 +66,24 @@ struct Scan {
     }
     void raster(GraphicsPath &path, Graphics &g, Coverage &mask, int w, int h, const Coverage *clip) {
         mask.left = mask.right = mask.top = mask.bottom = 0;
+        if (clip && clip->top >= clip->bottom)
+            return;
         int count = path.GetPointCount();
         if (!count)
             return;
-        points.resize(count);
-        types.resize(count);
+        // The next path overwrites the active prefix. Keep the large contour
+        // buffers when a small marking or eye is drawn in between.
+        if (int(points.size()) < count) {
+            points.resize(count);
+            types.resize(count);
+        }
         path.GetPathPoints(points.data(), count);
         path.GetPathTypes(types.data(), count);
-        Matrix m;
-        g.GetTransform(&m);
-        m.TransformPoints(points.data(), count);
+        g.GetTransform(&transform);
+        transform.TransformPoints(points.data(), count);
         float l = float(w), r = 0, t = float(h), b = 0;
-        for (auto p : points) {
+        for (int i = 0; i < count; ++i) {
+            const auto &p = points[i];
             l = std::min(l, p.X);
             t = std::min(t, p.Y);
             r = std::max(r, p.X);
@@ -96,7 +98,8 @@ struct Scan {
             mask.bottom = mask.top;
             return;
         }
-        mask.pixels.resize(width * height);
+        if (int(mask.pixels.size()) < width * height)
+            mask.pixels.resize(width * height);
         areas.resize(width);
         begin = mask.top * rows;
         end = mask.bottom * rows;
@@ -125,6 +128,14 @@ struct Scan {
                 auto &crossings = edges[y * rows + j];
                 if (crossings.empty())
                     continue;
+                // A single interval is the common case for a limb, patch or
+                // shadow. Keep the winding rule even for coincident edges.
+                if (crossings.size() == 2) {
+                    const auto &a = crossings[0], &b = crossings[1];
+                    if (odd || a.sign != b.sign)
+                        span(std::min(a.x, b.x) - mask.left, std::max(a.x, b.x) - mask.left, width);
+                    continue;
+                }
                 std::sort(crossings.begin(), crossings.end(), [](Edge a, Edge b) { return a.x < b.x; });
                 int winding = 0;
                 float start = 0;
