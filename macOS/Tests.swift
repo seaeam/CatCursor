@@ -441,6 +441,14 @@ extension App {
       model.fileError = false
       apply()
     }
+    model.play("sleep")
+    guard let rest = model.playing else { exit(1) }
+    model.wakePreview(at: rest.start.addingTimeInterval(0.05))
+    guard model.playing?.name == "sleep" else { exit(1) }
+    model.wakePreview(at: rest.start.addingTimeInterval(0.65))
+    guard model.playing?.name == "wake", model.playing?.fromSleep == true else { exit(1) }
+    model.playing = nil
+    print("Rest preview wakes without returning to sit OK")
     model.open(.settings)
     let capture = model.toggle("showInCaptures")
     let layers = [panel, dot, ball]
@@ -513,10 +521,20 @@ extension App {
     guard !model.fileError, model.family == .wild, pet.key == "panda", customColor == preset.color,
       panel.alphaValue == 0.75, defaults.double(forKey: "scale") == 1.16
     else { exit(1) }
+    preset.coat = "black"
+    preset.stripes = "#59301D"
+    preset.scale = 0.78
+    try JSONEncoder().encode(preset).write(to: url)
+    model.load(url)
+    guard !model.fileError, model.style(pet) == "#FF6122|#59301D",
+      defaults.double(forKey: "scale") == 0.78 else { exit(1) }
+    preset.stripes = "invalid"
+    guard !preset.valid else { exit(1) }
+    preset.stripes = nil
     preset.coat = "unknown"
     try JSONEncoder().encode(preset).write(to: url)
     model.load(url)
-    guard model.fileError, pet.key == "panda" else { exit(1) }
+    guard model.fileError, pet.key == "black" else { exit(1) }
     for (index, animal) in Pet.all.enumerated() {
       model.fileError = false
       preset.coat = animal.key
@@ -881,6 +899,14 @@ extension App {
         snapshot(language + "-home")
         snapshot(language + "-states", drawer: .states)
         snapshot(language + "-cats", drawer: .pets)
+        select("dog")
+        snapshot(language + "-dog", drawer: .pets)
+        select("black")
+        defaults.set("#987253", forKey: "color.black")
+        defaults.set("auto", forKey: "stripes.black")
+        snapshot(language + "-stripes", drawer: .pets)
+        defaults.removeObject(forKey: "stripes.black")
+        defaults.removeObject(forKey: "color.black")
         select("panda")
         snapshot(language + "-wild", drawer: .pets)
         for key in ["japaneseBobtail", "borderCollie", "axolotl", "tiger"] {
@@ -901,6 +927,42 @@ extension App {
     }
     preferences.drawer = nil
     print("Settings layout OK")
+  }
+
+  // Opt-in because this orders a real system colour panel on screen.
+  private func testColorPanel() {
+    guard let suite = testSuite else { exit(1) }
+    preferences.prepareColorPanel()
+    let picker = NSColorPanel.shared
+    let originalMenu = status.menu
+    for i in 0..<6 {
+      let stripe = i % 2 == 1
+      let key = stripe ? "stripes.black" : "color.black"
+      let t = now, before = generation
+      preferences.chooseColor(stripe: stripe)
+      let open = now - t
+      guard picker.isVisible && generation == before else { exit(1) }
+      RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+      let start = generation
+      for j in 0..<60 {
+        picker.color = NSColor(hex: String(format: "#%06X", 0xA05200 + i * 100 + j))
+      }
+      let hex = picker.color.hex
+      let closing = now
+      picker.performClose(nil)
+      let close = now - closing
+      guard !picker.isVisible, defaults.string(forKey: key) == hex,
+        status.menu === originalMenu, generation == start + 1 else {
+        print("Picker commit failed", key, hex, defaults.string(forKey: key) ?? "-",
+              generation - start)
+        exit(1)
+      }
+      RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+      guard generation == start + 1 else { exit(1) }
+      print(key, "open/close ms", open * 1000, close * 1000, "60 colours, one redraw OK")
+    }
+    defaults.removePersistentDomain(forName: suite)
+    quit()
   }
 
   // Send native mouse events to the same scroll view used by the running app.
@@ -955,17 +1017,18 @@ extension App {
       settle(0.03)
     }
     settle(0.18)
-    func track(in parent: NSView) -> SliderTracking.Track? {
-      if let slider = parent as? SliderTracking.Track { return slider }
+    func track(in parent: NSView, minimum: Double) -> SliderTracking.Track? {
+      if let slider = parent as? SliderTracking.Track, slider.slider?.minimum == minimum { return slider }
       for child in parent.subviews {
-        if let found = track(in: child) { return found }
+        if let found = track(in: child, minimum: minimum) { return found }
       }
       return nil
     }
     func check(_ key: String) {
       let origin = window.frame.origin
-      let minimum: Double = key == "opacity" ? 0.1 : 0
-      guard let slider = track(in: window.contentView!), slider.slider?.minimum == minimum,
+      let minimum: Double = key == "scale" ? 0.55 : key == "opacity" ? 0.1 : 0
+      let maximum: Double = key == "scale" ? 1.16 : 1
+      guard let slider = track(in: window.contentView!, minimum: minimum), slider.slider?.maximum == maximum,
         !slider.mouseDownCanMoveWindow, !window.isMovableByWindowBackground
       else {
         print("Missing, misbound or movable slider", key)
@@ -978,15 +1041,15 @@ extension App {
           NSPoint(x: 12 + fraction * (slider.bounds.width - 24), y: slider.bounds.midY), to: nil)
         send(event, point, to: slider)
       }
-      drag(.leftMouseDown, key == "opacity" ? 1 : 0.6)
+      drag(.leftMouseDown, (defaults.double(forKey: key) - minimum) / (maximum - minimum))
       drag(.leftMouseDragged, 0.1)
       let lo = defaults.double(forKey: key)
       drag(.leftMouseDragged, 0.9)
       drag(.leftMouseUp, 0.9)
       let hi = defaults.double(forKey: key)
       print(key, "drag", lo, hi, "window stationary", window.frame.origin == origin)
-      guard abs(lo - (minimum + 0.1 * (1 - minimum))) < 0.015,
-        abs(hi - (minimum + 0.9 * (1 - minimum))) < 0.015,
+      guard abs(lo - (minimum + 0.1 * (maximum - minimum))) < 0.015,
+        abs(hi - (minimum + 0.9 * (maximum - minimum))) < 0.015,
         window.frame.origin == origin
       else { exit(1) }
     }
@@ -1001,6 +1064,7 @@ extension App {
       preferences.drawer = .pets
     }
     settle(0.25)
+    check("scale")
     check("opacity")
     window.close()
     defaults.removePersistentDomain(forName: suite)
@@ -1097,6 +1161,10 @@ extension App {
       exit(1)
     }
     print("Menu bar icon OK")
+    if args.contains("--test-color-panel") {
+      testColorPanel()
+      return
+    }
     if args.contains("--test-controls") {
       testControls()
       return

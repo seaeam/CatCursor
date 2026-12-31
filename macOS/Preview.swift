@@ -53,13 +53,13 @@ struct PetFrame: Hashable {
   static func stageScale(for clip: String) -> Double { clip == "meow" ? 1.38 : 1.67 }
   static func seated(_ model: SettingsModel, facing: Double = 0, pixels: Int = 3) -> PetFrame {
     PetFrame(
-      coat: model.pet.key, color: model.color, shading: model.shading,
+      coat: model.pet.key, color: model.style(model.pet), shading: model.shading,
       clip: "sit", phase: 0.75, scale: stageScale(for: "sit"), facing: facing, pixels: pixels)
   }
   var large: Bool { scale > 1 }
   var size: CGSize {
     if !large { return CGSize(width: 128, height: 140) }
-    return clip == "sit" ? CGSize(width: 232, height: 212) : CGSize(width: 360, height: 312)
+    return clip == "sit" ? CGSize(width: 248, height: 212) : CGSize(width: 360, height: 312)
   }
   var origin: CGPoint {
     if !large { return CGPoint(x: 64, y: 102) }
@@ -162,19 +162,35 @@ struct StillFrame: View {
     let image =
       loaded?.0 == shot ? loaded?.1 : synchronous ? renderer.snapshot(shot) : renderer.cached(shot)
     Group {
-      if let image {
+      if let image = image ?? previousTint {
         Image(decorative: image, scale: CGFloat(shot.pixels)).interpolation(.high).fixedSize()
       } else {
         Color.clear.frame(width: shot.size.width, height: shot.size.height)
       }
     }
     .task(id: shot) {
-      guard image == nil, !synchronous else { return }
+      guard !synchronous else { return }
+      if let image {
+        if loaded?.0 != shot { loaded = (shot, image) }
+        return
+      }
+      // Keep the previous thumbnail visible while scrubbing the colour
+      // wheel. Only the large live preview needs every intermediate tint.
+      if previousTint != nil {
+        do { try await Task.sleep(for: .milliseconds(90)) } catch { return }
+      }
+      guard !Task.isCancelled else { return }
       let result = await withCheckedContinuation { continuation in
         renderer.draw(shot) { continuation.resume(returning: $0) }
       }
       if !Task.isCancelled, let result { loaded = (shot, result) }
     }
+  }
+
+  private var previousTint: CGImage? {
+    guard let (old, image) = loaded, old.coat == shot.coat, old.clip == shot.clip,
+      old.color != shot.color else { return nil }
+    return image
   }
 }
 
@@ -185,6 +201,7 @@ struct LivePreview: NSViewRepresentable {
   let shot: PetFrame
   let start: Date?
   let duration: Double
+  let fromSleep: Bool
   let visible: Bool
   let frozen: Bool
 
@@ -232,7 +249,10 @@ struct LivePreview: NSViewRepresentable {
         || value.frozen != config?.frozen
       {
         generation += 1
-        last = nil
+        if value.shot.coat != config?.shot.coat || value.shot.clip != config?.shot.clip
+          || value.frozen != config?.frozen || value.start != config?.start {
+          last = nil
+        }
       }
       if config == nil || value.frozen {
         facing = value.shot.facing
@@ -260,7 +280,8 @@ struct LivePreview: NSViewRepresentable {
         let elapsed = max(0, -start.timeIntervalSinceNow)
         frame.phase = min(1, elapsed / config.duration)
         let blend = min(0.14, config.duration * 0.18)
-        let weight = min(1, max(0, min(elapsed, config.duration - elapsed) / blend))
+        let entry = config.fromSleep ? blend : elapsed
+        let weight = min(1, max(0, min(entry, config.duration - elapsed) / blend))
         frame.transition = weight * weight * (3 - 2 * weight)
       } else if !config.frozen {
         if last == nil { idleStart = now }

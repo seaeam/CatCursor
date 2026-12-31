@@ -703,7 +703,18 @@ const appearance = (() => {
     // At preview scale keep a faint separation between folded paws.
     // On the live cursor the normal map supplies enough contrast on its own.
     const rimColors = Object.fromEntries(Object.entries(coats).map(([key,coat])=>[key,coat.rim]));
-    function configure(key, light, color) {
+    const dogEar=coats.dog.ear;
+    // These breeds paint their own cheek, leg and tail markings. Keep
+    // each pattern intact instead of drawing a second tabby over it.
+    const patterned=new Map(['scottishFold','munchkin','bengal'].map(key=>{
+        const {tabby,bands}=models[key];
+        return [key,{tabby,bands}];
+    }));
+    function configure(key, light, style) {
+        // Previews, thumbnails and the desktop share the same cache key.
+        // A plain colour keeps the original pattern of existing presets.
+        const original=patterned.get(key);
+        const [color, stripes=key==='orange' || original ? 'auto' : 'off']=(style || '').split('|');
         rig.ANIMALS.cat.light = key==='black' && !color ? cool : warm;
 
         shaded = light;
@@ -722,6 +733,23 @@ const appearance = (() => {
         } else if (rim) coat.rim=rim;
         if (!defaults.has(key)) defaults.set(key, coat.fur);
         coat.fur = color || (key === 'black' && shaded ? '#131419' : defaults.get(key));
+        if (stripes==='auto') {
+            const rgb=parseInt(coat.fur.slice(1),16);
+            const lightness=((rgb>>16)*3 + (rgb>>8&255)*6 + (rgb&255))/10;
+            coat.stripe=!color && original ? original.tabby :
+                !color && key==='orange' ? '#C55F14' : tint(coat.fur,lightness<60 ? .20 : -.35);
+        } else {
+            coat.stripe=stripes==='off' ? null : stripes;
+        }
+        if (original) {
+            models[key].tabby=coat.stripe;
+            models[key].bands=coat.stripe ? original.bands : 0;
+            coat.stripe=null;
+        }
+        if (key==='dog') {
+            coat.ear=color ? tint(color,-.36) : dogEar;
+            lit.made.ear=color ? coat.ear : lit.coat.ear;
+        }
         if (key === 'black') coat.pupil = shaded || color ? '#050505' : null;
     }
     return {configure, resolve, draw};

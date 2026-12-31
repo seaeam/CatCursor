@@ -43,6 +43,61 @@ enum Family: Int, CaseIterable {
   }
 }
 
+// Windows/native/pack.cjs reads these same swatches. An empty hex value
+// restores the original coat, including its built-in lighting and markings.
+struct FurOption {
+  let zh, en, hex: String
+  init(_ zh: String, _ en: String, _ hex: String) {
+    self.zh = zh
+    self.en = en
+    self.hex = hex
+  }
+
+  static let cat = [
+    FurOption("黑色", "Black", ""), FurOption("橘色", "Orange", "#F2983C"),
+    FurOption("灰色", "Grey", "#969EAD"), FurOption("白色", "White", "#FAF8F2"),
+    FurOption("奶油色", "Cream", "#F0DAB3"), FurOption("棕色", "Brown", "#987253"),
+  ]
+  static let tabby = [
+    FurOption("黑色", "Black", "#19191C"), FurOption("橘色", "Orange", ""),
+    FurOption("灰色", "Grey", "#969EAD"), FurOption("白色", "White", "#FAF8F2"),
+    FurOption("奶油色", "Cream", "#F0DAB3"), FurOption("棕色", "Brown", "#987253"),
+  ]
+  static let dog = [
+    FurOption("棕色", "Brown", ""), FurOption("金色", "Golden", "#E3AF5D"),
+    FurOption("黑棕色", "Black and tan", "#2D2928"), FurOption("白色", "White", "#FAF8F2"),
+    FurOption("灰色", "Grey", "#9EA4AB"), FurOption("赤色", "Red", "#BE5F32"),
+  ]
+  static let other = [
+    FurOption("原色", "Original", ""), FurOption("奶油色", "Cream", "#F0DAB3"),
+    FurOption("灰色", "Grey", "#969EAD"), FurOption("白色", "White", "#FAF8F2"),
+    FurOption("棕色", "Brown", "#986A49"), FurOption("黑色", "Black", "#29272A"),
+  ]
+}
+
+extension Pet {
+  var swatches: [FurOption] {
+    switch key {
+    case "black": return FurOption.cat
+    case "orange": return FurOption.tabby
+    case "dog": return FurOption.dog
+    default: return FurOption.other
+    }
+  }
+
+  var defaultStripes: String {
+    ["orange", "scottishFold", "munchkin", "bengal"].contains(key) ? "auto" : "off"
+  }
+  func drawerName(_ l: Language) -> String {
+    switch key {
+    case "black": return l("短毛猫", "Shorthair")
+    case "dog": return l("小狗", "Dog")
+    default: return name(l)
+    }
+  }
+  var baseFur: String { key == "orange" ? "#EE8E35" : ink }
+}
+
 // Keep routing and preview state alive when the menu changes or a file sheet closes.
 final class SettingsModel: ObservableObject {
   unowned let app: App
@@ -54,15 +109,95 @@ final class SettingsModel: ObservableObject {
   @Published var tab = SettingsTab.cursor
   @Published var showUpdateRow = 0
   @Published var family = Family.cats
-  @Published var playing: (name: String, start: Date, duration: Double)?
+  @Published var playing: (name: String, start: Date, duration: Double, fromSleep: Bool)?
   @Published var fileError = false
   var defaults: UserDefaults { app.defaults }
   var l: Language { app.language }
   var pet: Pet { app.pet }
   var color: String { app.customColor }
+  var stripes: String { defaults.string(forKey: "stripes." + pet.key) ?? pet.defaultStripes }
+  private var pickerKey = ""
+  private var colorRefresh: Timer?
+
+  // The preview cache and the desktop renderer use one style key. Keep the
+  // plain fur colour separate for the cursor dot, colour panel and presets.
+  func style(_ animal: Pet) -> String {
+    let fur = defaults.string(forKey: "color." + animal.key) ?? ""
+    guard animal.family == .cats else { return fur }
+    let marks = defaults.string(forKey: "stripes." + animal.key) ?? animal.defaultStripes
+    return marks == animal.defaultStripes ? fur : fur + "|" + marks
+  }
+
+  func prepareColorPanel() {
+    let picker = NSColorPanel.shared
+    picker.animationBehavior = .none
+    picker.isReleasedWhenClosed = false
+    picker.showsAlpha = false
+    picker.contentView?.superview?.layoutSubtreeIfNeeded()
+    picker.displayIfNeeded()
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(colorPanelClosed), name: NSWindow.willCloseNotification,
+      object: picker)
+  }
+
+  func chooseColor(stripe: Bool = false) {
+    let picker = NSColorPanel.shared
+    flushColor()
+    picker.setTarget(nil)
+    picker.setAction(nil)
+    let fur = color.isEmpty ? pet.baseFur : color
+    picker.color = NSColor(hex: stripe && stripes.hasPrefix("#") ? stripes : fur)
+    pickerKey = (stripe ? "stripes." : "color.") + pet.key
+    picker.setTarget(self)
+    picker.setAction(#selector(changeColor(_:)))
+    picker.makeKeyAndOrderFront(nil)
+  }
+
+  @objc private func changeColor(_ picker: NSColorPanel) {
+    guard !pickerKey.isEmpty else { return }
+    let hex = picker.color.hex
+    guard defaults.string(forKey: pickerKey) != hex else { return }
+    // Save the latest value immediately, but redraw at most once per preview
+    // frame. The colour wheel delivers many actions in tracking mode.
+    defaults.set(hex, forKey: pickerKey)
+    guard colorRefresh == nil else { return }
+    let timer = Timer(timeInterval: 1.0 / 30, repeats: false) { [weak self] _ in
+      self?.flushColor()
+    }
+    colorRefresh = timer
+    RunLoop.main.add(timer, forMode: .common)
+  }
+
+  private func flushColor() {
+    guard let timer = colorRefresh else { return }
+    timer.invalidate()
+    colorRefresh = nil
+    refreshCoat()
+  }
+
+  private func refreshCoat() {
+    app.updateCoat()
+    if !app.paused { app.mouseActivity() }
+    objectWillChange.send()
+  }
+
+  @objc private func colorPanelClosed() {
+    pickerKey = ""
+    NSColorPanel.shared.setTarget(nil)
+    NSColorPanel.shared.setAction(nil)
+    flushColor()
+  }
+
+  func dismissColorPanel() {
+    guard !pickerKey.isEmpty else { return }
+    colorPanelClosed()
+    NSColorPanel.shared.orderOut(nil)
+  }
+
   var shading: Bool { defaults.bool(forKey: "shading") }
 
   func open(_ destination: Drawer?) {
+    if drawer == .pets { dismissColorPanel() }
     let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     withAnimation(reduced ? nil : PetMotion.drawer) {
       if destination == .pets { family = pet.family }
@@ -71,10 +206,17 @@ final class SettingsModel: ObservableObject {
     }
   }
 
-  func play(_ name: String) {
+  func wakePreview(at time: Date) {
+    guard let action = playing, action.name == "sleep" else { return }
+    let elapsed = time.timeIntervalSince(action.start)
+    // Ignore release jitter and the short blends to and from the seated pose.
+    if elapsed > 0.18 && elapsed < action.duration - 0.14 { play("wake", fromSleep: true) }
+  }
+
+  func play(_ name: String, fromSleep: Bool = false) {
     guard let info = try? app.clipInfo(name) else { return }
     let start = Date()
-    playing = (name, start, info.duration)
+    playing = (name, start, info.duration, fromSleep)
     DispatchQueue.main.asyncAfter(deadline: .now() + info.duration) { [weak self] in
       guard self?.playing?.start == start else { return }
       self?.playing = nil
@@ -97,11 +239,18 @@ final class SettingsModel: ObservableObject {
       objectWillChange.send()
       return
     }
+    if key == "coat" || key == pickerKey { dismissColorPanel() }
     if key == "coat" {
       app.sounds.stop()
       playing = nil
     }
-    if key == "opacity" {
+    if key.hasPrefix("color.") || key.hasPrefix("stripes.") {
+      refreshCoat()
+    } else if key == "scale" {
+      app.mouseActivity()
+      app.drawFrame()
+      objectWillChange.send()
+    } else if key == "opacity" {
       app.updateOpacity()
       objectWillChange.send()
     } else if key == "soundVolume" {
@@ -125,11 +274,14 @@ final class SettingsModel: ObservableObject {
     var shading: Bool
     var scale: Double
     var opacity: Double
+    var stripes: String?
     var valid: Bool {
       Pet.all.contains { $0.key == coat }
         && (color.isEmpty
           || color.range(of: "^#[0-9a-fA-F]{6}$", options: .regularExpression) != nil)
-        && [0.55, Pet.mediumScale, 1.16].contains(scale) && (0.1...1).contains(opacity)
+        && (stripes == nil || stripes == "auto" || stripes == "off"
+          || stripes?.range(of: "^#[0-9a-fA-F]{6}$", options: .regularExpression) != nil)
+        && (0.55...1.16).contains(scale) && (0.1...1).contains(opacity)
     }
   }
 
@@ -141,6 +293,7 @@ final class SettingsModel: ObservableObject {
       let preset = try JSONDecoder().decode(Preset.self, from: Data(contentsOf: url))
       guard preset.valid else { throw CocoaError(.fileReadCorruptFile) }
       defaults.set(preset.color, forKey: "color." + preset.coat)
+      defaults.set(preset.stripes, forKey: "stripes." + preset.coat)
       defaults.set(preset.shading, forKey: "shading")
       defaults.set(preset.scale, forKey: "scale")
       defaults.set(preset.opacity, forKey: "opacity")
@@ -164,7 +317,8 @@ final class SettingsModel: ObservableObject {
         let preset = Preset(
           coat: pet.key, color: color, shading: shading,
           scale: defaults.double(forKey: "scale"),
-          opacity: defaults.double(forKey: "opacity"))
+          opacity: defaults.double(forKey: "opacity"),
+          stripes: stripes == pet.defaultStripes ? nil : stripes)
         try JSONEncoder().encode(preset).write(to: url, options: .atomic)
       } catch { fileError = true }
     }
@@ -213,18 +367,6 @@ extension App: NSWindowDelegate {
   }
   @objc func changeShortcut(_ sender: NSMenuItem) {
     preferences.set("hotkey", sender.tag)
-  }
-
-  func chooseColor() {
-    let picker = NSColorPanel.shared
-    picker.showsAlpha = false
-    picker.color = NSColor(hex: customColor.isEmpty ? pet.ink : customColor)
-    picker.setTarget(self)
-    picker.setAction(#selector(changeColor(_:)))
-    picker.makeKeyAndOrderFront(nil)
-  }
-  @objc func changeColor(_ picker: NSColorPanel) {
-    preferences.set("color." + pet.key, picker.color.hex)
   }
 
   func menu() {
@@ -340,6 +482,7 @@ extension App: NSWindowDelegate {
     window.hasShadow = true
     window.backgroundColor = NSColor(hex: "#EAEAEA")
     window.isMovableByWindowBackground = false
+    window.acceptsMouseMovedEvents = true
     window.delegate = self
     window.dismiss = { [weak self] in
       guard let self else { return }
@@ -369,7 +512,7 @@ extension App: NSWindowDelegate {
   }
 
   func windowWillClose(_ notification: Notification) {
-    if NSColorPanel.sharedColorPanelExists { NSColorPanel.shared.orderOut(nil) }
+    preferences.dismissColorPanel()
     preferences.drawer = nil
     preferences.playing = nil
     preferences.visible = false

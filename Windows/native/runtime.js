@@ -13,9 +13,12 @@ globalThis.dispatch = function(op,a,b,c,d,e,f,g,h,i,j,k,l,m,n) {
                 const p=JSON.parse(a);
                 if (typeof p.coat!=='string'||!Object.hasOwn(CatRig.COATS,p.coat)||
                     typeof p.color!=='string'||(p.color!==''&&!/^#[0-9a-fA-F]{6}$/.test(p.color))||
-                    typeof p.shading!=='boolean'||![.55,.95,1.16].includes(p.scale)||
+                    typeof p.shading!=='boolean'||typeof p.scale!=='number'||!(p.scale>=.55&&p.scale<=1.16)||
+                    (p.stripes!==undefined && (typeof p.stripes!=='string' ||
+                        !/^(off|auto|#[0-9a-fA-F]{6})$/.test(p.stripes)))||
                     typeof p.opacity!=='number'||!(p.opacity>=.1&&p.opacity<=1)) return '';
-                return [p.coat,p.color||'-',+p.shading,Math.round(p.scale*100),Math.round(p.opacity*100)].join(' ');
+                return [p.coat,p.color||'-',+p.shading,Math.round(p.scale*100),Math.round(p.opacity*100)].join(' ')+
+                    (p.stripes ? ' '+p.stripes : '');
             } catch (_) { return ''; }
         }
         case 7: appearance.configure(a,!!b,c); return;

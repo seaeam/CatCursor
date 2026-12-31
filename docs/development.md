@@ -78,6 +78,7 @@ node --test Tests/motion.test.cjs Tests/windows-parity.cjs Tests/version.test.cj
 ```sh
 "dist/猫猫光标.app/Contents/MacOS/CatCursor" --self-test
 "dist/猫猫光标.app/Contents/MacOS/CatCursor" --self-test --test-controls
+"dist/猫猫光标.app/Contents/MacOS/CatCursor" --self-test --test-color-panel
 "dist/猫猫光标.app/Contents/MacOS/CatCursor" --self-test --all-poses
 "dist/猫猫光标.app/Contents/MacOS/CatCursor" --benchmark-pointer
 "dist/猫猫光标.app/Contents/MacOS/CatCursor" --benchmark-drag
@@ -89,7 +90,7 @@ node --test Tests/motion.test.cjs Tests/windows-parity.cjs Tests/version.test.cj
 
 `--benchmark-pets` 逐只测量跟随、拖动毛线球和每个动作，输出制表符分隔的耗时数据。跟随和拖动按 120 Hz 输入，预热后各采样 160 帧。`all_clips` 汇总 16 个动作的 446 帧。耗时包括动作计算、绘图指令传递和原生离屏绘制。最后两列统计超过 8.33 和 16.67 毫秒预算的帧数，实际显示还受窗口合成和屏幕刷新影响。
 
-`--test-controls` 使用临时偏好设置，检查音量和不透明度滑块的拖动数值以及窗口位置。进行性能测试时请保持显示器唤醒。`--benchmark-pointer` 模拟连续移动，分别输出标记窗口的位置更新间隔和宠物帧率，不包含物理鼠标与显示器的输入输出延迟。设置性能测试会在模拟拖动时切换动物、动作、设置和语言，记录主线程显示回调间隔和大图预览的首次绘制时间。回调频率反映主线程的响应情况，单个宠物动画可以采用不同的帧率。
+`--test-controls` 使用临时偏好设置，检查音量、宠物大小和不透明度滑块的拖动数值以及窗口位置。进行性能测试时请保持显示器唤醒。`--benchmark-pointer` 模拟连续移动，分别输出标记窗口的位置更新间隔和宠物帧率，不包含物理鼠标与显示器的输入输出延迟。设置性能测试会在模拟拖动时切换动物、动作、设置和语言，记录主线程显示回调间隔和大图预览的首次绘制时间。回调频率反映主线程的响应情况，单个宠物动画可以采用不同的帧率。
 
 要逐帧查看黑猫的动作，可以在自测时指定输出目录。目录里会生成 446 帧动画和不同倍率的指针样图，还会输出 36 种动物的动作、八方向对照图和中英文设置界面。
 
@@ -111,6 +112,12 @@ node Assets/RenderIcons.cjs
 ```
 
 </details>
+
+### 两端的外观设置
+
+在有图形桌面的 Mac 上运行 `--self-test --test-color-panel`，会交替打开毛色和条纹选色器并模拟连续选色。日志中的毫秒数只统计预加载后打开和关闭窗口的调用耗时。测试还检查连续选色时的合并刷新、最后一次选择和菜单是否保留。Windows 对应的原生对话框测试见 [Windows 开发说明](../Windows/native/README.md)。
+
+在 `macOS/Preferences.swift` 的 `FurOption` 中维护色卡和中英文名称。`Windows/native/pack.cjs` 打包时读取同一份色卡。外观预设 `.catcursor` 的 `stripes` 可省略，默认保留宠物原有的花纹。写入 `auto` 表示随毛色，`off` 表示关闭，也可用 `#RRGGBB` 指定颜色。大小 `scale` 的有效范围为 0.55 到 1.16。
 
 ## 发布新版本
 

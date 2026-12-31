@@ -5,6 +5,7 @@ struct SettingsDrawer: View {
   @ObservedObject var model: SettingsModel
   let drawer: Drawer
   @State private var dropping = false
+  @State private var expanded = false
   @Environment(\.accessibilityReduceMotion) private var reduced
   private var l: Language { model.l }
   private var app: App { model.app }
@@ -38,7 +39,10 @@ struct SettingsDrawer: View {
         Segments(
           labels: Family.allCases.map { $0.title(l) }, selection: model.family.rawValue,
           compact: true
-        ) { model.family = Family(rawValue: $0) ?? .cats }
+        ) {
+          expanded = false
+          model.family = Family(rawValue: $0) ?? .cats
+        }
       }
       ScrollViewReader { reader in
         ScrollView {
@@ -57,7 +61,7 @@ struct SettingsDrawer: View {
           .frame(width: 275).padding(.top, 16).padding(.bottom, 24)
           .frame(maxWidth: .infinity)
         }
-        .scrollIndicators(.hidden)
+        .scrollIndicators(drawer == .pets ? .visible : .hidden)
         .id([
           drawer == .settings ? model.tab.rawValue : -1, drawer == .pets ? model.family.rawValue : -1,
         ])
@@ -266,40 +270,178 @@ struct SettingsDrawer: View {
     }
   }
 
-  @ViewBuilder private var pets: some View {
+  private var petGrid: some View {
     let choices = Pet.all.filter { $0.family == model.family }
-    // Fit a fourth row at the same picture scale, leaving the colour and
-    // preset controls in the scrollable area below the animals.
-    let compact = choices.count > 9
-    LazyVGrid(
-      columns: Array(repeating: GridItem(.fixed(77), spacing: 22), count: 3),
-      spacing: compact ? 4 : 12
-    ) {
-      ForEach(choices, id: \.key) { animal in
-        let selected = animal.key == pet.key
-        let name = animal.name(l)
-        let longName = name.count > 12
-        Button {
-          model.set("coat", animal.key)
-        } label: {
-          VStack(spacing: compact ? 1 : 7) {
-            ZStack(alignment: .bottom) {
-              Ellipse().fill(selected ? Palette.gold : Palette.gray)
-                .frame(width: 77, height: compact ? 23 : 29)
-              PetPicture(model: model, pet: animal, scale: 0.57)
-                .frame(width: 100, height: compact ? 58 : 78).offset(y: selected ? -7 : -4)
-            }.frame(width: 77, height: compact ? 64 : 82)
-            Text(longName ? name.replacingOccurrences(of: " ", with: "\n") : name)
-              .font(.pet(longName ? 11.8 : 12.5, bold: selected)).multilineTextAlignment(.center)
-              .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-              .frame(width: 92, height: compact ? 31 : 29, alignment: .top)
-          }
-          .contentShape(Rectangle())
-        }.animation(reduced ? nil : PetMotion.snap, value: selected)
-          .accessibilityLabel(name)
-          .accessibilityAddTraits(selected ? .isSelected : [])
+    let row = Array(choices.prefix(3))
+    let visible =
+      pet.family == model.family && !row.contains(where: { $0.key == pet.key })
+      ? Array(row.prefix(2)) + [pet] : row
+    return VStack(spacing: 2) {
+      LazyVGrid(
+        columns: Array(repeating: GridItem(.fixed(77), spacing: 22), count: 3),
+        spacing: 4
+      ) {
+        ForEach(expanded ? choices : visible, id: \.key) { animal in
+          let selected = animal.key == pet.key
+          let name = animal.drawerName(l)
+          let longName = name.count > 12
+          Button {
+            model.set("coat", animal.key)
+          } label: {
+            VStack(spacing: 1) {
+              ZStack(alignment: .bottom) {
+                Ellipse().fill(selected ? Palette.gold : Palette.gray)
+                  .frame(width: 77, height: 23)
+                PetPicture(model: model, pet: animal, scale: 0.57)
+                  .frame(width: 100, height: 58).offset(y: selected ? -7 : -4)
+              }.frame(width: 77, height: 64)
+              Text(longName ? name.replacingOccurrences(of: " ", with: "\n") : name)
+                .font(.pet(longName ? 11.8 : 12.5, bold: selected)).multilineTextAlignment(.center)
+                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                .frame(width: 92, height: 30, alignment: .top)
+            }
+            .contentShape(Rectangle())
+          }.animation(reduced ? nil : PetMotion.snap, value: selected)
+            .accessibilityLabel(name)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+        }
       }
-    }.padding(.bottom, 10)
+      if choices.count > 3 {
+        Button {
+          withAnimation(reduced ? nil : PetMotion.slide) { expanded.toggle() }
+        } label: {
+          HStack(spacing: 5) {
+            Text(
+              expanded
+                ? l("收起", "Show less") : l("查看全部 \(choices.count) 只", "Show all \(choices.count)"))
+            Image(systemName: expanded ? "chevron.up" : "chevron.down").font(
+              .system(size: 10, weight: .bold))
+          }.font(.pet(12, bold: true)).padding(.horizontal, 13).frame(height: 25)
+            .background(Palette.gray, in: Capsule())
+        }
+      }
+    }
+  }
+
+  private func swatch(_ hex: String?, size: CGFloat = 25) -> some View {
+    Group {
+      if let hex {
+        Circle().fill(Color(nsColor: NSColor(hex: hex)))
+      } else {
+        Circle().fill(
+          AngularGradient(colors: [.red, .yellow, .green, .blue, .purple, .red], center: .center))
+      }
+    }.frame(width: size, height: size).overlay(Circle().strokeBorder(Palette.line, lineWidth: 1.2))
+  }
+
+  private func choice(_ name: String, hex: String?, selected: Bool, action: @escaping () -> Void)
+    -> some View
+  {
+    Button(action: action) {
+      HStack(spacing: 8) {
+        swatch(hex)
+        Text(name).font(.pet(13, bold: selected)).lineLimit(1).minimumScaleFactor(0.8)
+        Spacer(minLength: 0)
+      }.padding(.horizontal, 8).frame(height: 39)
+        .background(selected ? Palette.gold : .clear, in: Capsule())
+    }.accessibilityAddTraits(selected ? .isSelected : [])
+  }
+
+  private var colours: some View {
+    let palette = pet.swatches
+    let custom = !palette.contains { $0.hex == model.color.uppercased() }
+    return VStack(spacing: 5) {
+      HStack {
+        Text(l("\(pet.drawerName(l))配色", "\(pet.drawerName(l)) colours"))
+          .font(.pet(15, bold: true)).lineLimit(1).minimumScaleFactor(0.8)
+        Spacer(minLength: 4)
+        Button {
+          model.chooseColor()
+        } label: {
+          HStack(spacing: 5) {
+            swatch(custom ? model.color : nil, size: 17)
+            Text(l("自定义", "Custom")).font(.pet(12, bold: custom))
+          }.padding(.horizontal, 9).frame(height: 27)
+            .background(custom ? Palette.gold : Palette.gray, in: Capsule())
+        }
+      }
+      LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 5) {
+        ForEach(palette, id: \.hex) { option in
+          choice(
+            l(option.zh, option.en), hex: option.hex.isEmpty ? pet.baseFur : option.hex,
+            selected: model.color.uppercased() == option.hex
+          ) {
+            model.set("color." + pet.key, option.hex)
+          }
+        }
+      }.animation(reduced ? nil : PetMotion.snap, value: model.color)
+    }
+  }
+
+  private var stripeOptions: some View {
+    let enabled = model.stripes != "off"
+    let custom = model.stripes.hasPrefix("#")
+    let key = "stripes." + pet.key
+    return VStack(spacing: 9) {
+      Toggle(
+        l("条纹", "Stripes"),
+        isOn: Binding(get: { enabled }, set: { model.set(key, $0 ? "auto" : "off") })
+      )
+      .toggleStyle(PetSwitch()).padding(.horizontal, 7)
+      if enabled {
+        HStack(spacing: 6) {
+          choice(
+            l("随毛色", "Match fur"), hex: model.color.isEmpty ? pet.baseFur : model.color,
+            selected: !custom
+          ) {
+            model.set(key, "auto")
+          }
+          choice(l("自定义", "Custom"), hex: custom ? model.stripes : nil, selected: custom) {
+            model.chooseColor(stripe: true)
+          }.background(Palette.paper, in: Capsule())
+        }
+      }
+    }.padding(10).background(Palette.gray, in: RoundedRectangle(cornerRadius: 18))
+      .animation(reduced ? nil : PetMotion.slide, value: enabled)
+  }
+
+  private var sizeControl: some View {
+    let scale = model.number("scale")
+    let percent = Int((scale.wrappedValue * 100).rounded())
+    let label =
+      [55: l("小", "Small"), 95: l("中", "Medium"), 116: l("大", "Large")][percent] ?? "\(percent)%"
+    return VStack(spacing: 6) {
+      HStack {
+        Text(l("大小", "Size")).font(.pet(15, bold: true))
+        Spacer()
+        Text(label).monospacedDigit().foregroundStyle(Palette.muted)
+      }
+      HStack(spacing: 5) {
+        PetPicture(model: model, pet: pet, scale: 0.28).frame(width: 32, height: 46).offset(y: -5)
+        SliderTrack(value: scale, minimum: 0.55, maximum: 1.16, filled: false)
+        PetPicture(model: model, pet: pet, scale: 0.55).frame(width: 52, height: 46)
+      }
+    }.padding(.top, 5)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(l("宠物大小", "Pet size")).accessibilityValue(label)
+      .accessibilityAdjustableAction { direction in
+        scale.wrappedValue = min(
+          1.16, max(0.55, scale.wrappedValue + (direction == .increment ? 0.01 : -0.01)))
+      }
+  }
+
+  @ViewBuilder private var pets: some View {
+    petGrid
+    colours
+    if pet.family == .cats { stripeOptions }
+    sizeControl
+    group {
+      option(l("光影", "Shading"), l("柔和的高光和阴影", "Soft light and shadow"), "shading")
+    }.padding(.top, 4)
+    group {
+      PetSlider(title: l("不透明度", "Opacity"), value: model.number("opacity"), minimum: 0.1)
+        .padding(.vertical, 12)
+    }
     HStack(spacing: 4) {
       Text(l("拖入 .catcursor 文件", "Drop a .catcursor file here"))
         .font(.pet(13.5)).lineLimit(1).minimumScaleFactor(0.86)
@@ -319,54 +461,6 @@ struct SettingsDrawer: View {
       return true
     } isTargeted: {
       dropping = $0
-    }
-    group {
-      option(l("光影", "Shading"), l("柔和的高光和阴影", "Soft light and shadow"), "shading")
-    }.padding(.top, 4)
-    Text(l("\(pet.title)配色", "\(pet.name(l)) colours"))
-      .font(.pet(15, bold: true)).padding(.top, 18)
-    HStack(spacing: 8) {
-      Button {
-        model.set("color." + pet.key, "")
-      } label: {
-        HStack(spacing: 11) {
-          Circle().fill(Color(nsColor: NSColor(hex: pet.ink))).frame(width: 28, height: 28)
-            .overlay(Circle().strokeBorder(Palette.line, lineWidth: 1.5))
-          Text(
-            pet.key == "black"
-              ? l("黑色", "Black") : pet.key == "panda" ? l("红色", "Red") : l("原色", "Original")
-          )
-          .font(.pet(13.5, bold: model.color.isEmpty))
-          Spacer()
-        }.padding(.horizontal, 8).frame(height: 43)
-          .background(model.color.isEmpty ? Palette.gold : .clear, in: Capsule())
-      }
-      Button {
-        app.chooseColor()
-      } label: {
-        HStack(spacing: 10) {
-          Circle().fill(
-            AngularGradient(colors: [.red, .yellow, .green, .blue, .purple, .red], center: .center)
-          )
-          .frame(width: 28, height: 28)
-          Text(l("自定义", "Custom")).font(.pet(13.5, bold: !model.color.isEmpty))
-          Spacer()
-        }.padding(.horizontal, 8).frame(height: 43)
-          .background(!model.color.isEmpty ? Palette.gold : .clear, in: Capsule())
-      }
-    }
-    .animation(reduced ? nil : PetMotion.snap, value: model.color.isEmpty)
-    Text(l("宠物大小", "Pet size")).font(.pet(15, bold: true)).padding(.top, 10)
-    let scales = [0.55, Pet.mediumScale, 1.16]
-    Segments(
-      labels: [l("小", "Small"), l("中", "Medium"), l("大", "Large")],
-      selection: scales.firstIndex(of: model.defaults.double(forKey: "scale")) ?? 1
-    ) {
-      model.set("scale", scales[$0])
-    }
-    group {
-      PetSlider(title: l("不透明度", "Opacity"), value: model.number("opacity"), minimum: 0.1)
-        .padding(.vertical, 12)
     }
     Button {
       model.filePanel(save: true)

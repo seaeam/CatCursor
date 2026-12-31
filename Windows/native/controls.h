@@ -34,7 +34,11 @@ enum Id {
     Power,
     Icon,
     Shading,
-    Original,
+    ExpandPets,
+    Stripes,
+    AutoStripe,
+    CustomStripe,
+    PetSize,
     Custom,
     Opacity,
     Import,
@@ -47,7 +51,7 @@ enum Id {
     Tab = 40,
     Group = 50,
     Lang = 60,
-    SizeChoice = 70,
+    Fur = 70,
     Pointer = 80,
     Pet = 100,
     ActionId = Pet + int(std::size(animals)),
@@ -141,7 +145,7 @@ struct Controls {
     Motion vm;
     Painter painter;
     Preview preview;
-    std::map<Thumb, Surface> thumbs;
+    std::map<std::pair<Thumb, wstring>, Surface> thumbs;
     int budget = 0;
     bool pending = false;
 
@@ -293,21 +297,41 @@ struct Controls {
         toggle(id, 892, y + h / 2, on);
     }
     void divider(float y) { line(649, y, 892, y, 1, 0xd5d5d5); }
-    void slider(int id, float y, const wchar_t *title, int value, int min) {
+    static bool isSlider(int id) { return id == Volume || id == Opacity || id == PetSize; }
+    static SliderRange sliderRange(int id) {
+        return id == Volume ? volumeTrack : id == PetSize ? sizeTrack : opacityTrack;
+    }
+    int &sliderValue(int id) { return id == Volume ? cfg.volume : id == PetSize ? cfg.size : cfg.opacity; }
+    void slider(int id, float y, const wchar_t *title) {
         label(title, 649, y, 145, 14.5f);
         hit(id, {638, y + 12, 265, 34});
         if (collecting) {
             collecting->controls.push_back({id, 649, y + offsetY, clipTop, false, false});
             return;
         }
-        track(id, y, value, min);
+        track(id, y);
     }
-    void track(int id, float y, int value, int min) {
-        label(std::to_wstring(value) + L"%", 852, y, 45, 14.5f, false, muted);
-        float x = SliderDrag::center(value, min);
-        box({649, y + 26, 243, 6}, 3, 0xd2d2d2);
-        if (x > 649)
-            box({649, y + 26, x - 649, 6}, 3, gold);
+    void track(int id, float y) {
+        auto range = sliderRange(id);
+        int value = sliderValue(id);
+        float x = range.center(value);
+        wstring text = std::to_wstring(value) + L"%";
+        if (id == PetSize) {
+            if (value == 55)
+                text = tr(L"小", L"Small");
+            if (value == 95)
+                text = tr(L"中", L"Medium");
+            if (value == 116)
+                text = tr(L"大", L"Large");
+            label(text, 841, y, 67, 14.5f, false, muted, true);
+            y += 10;
+            box({range.left, y + 26, range.width, 6}, 3, 0xd2d2d2);
+        } else {
+            label(text, 852, y, 45, 14.5f, false, muted);
+            box({range.left, y + 26, range.width, 6}, 3, 0xd2d2d2);
+            if (x > range.left)
+                box({range.left, y + 26, x - range.left, 6}, 3, gold);
+        }
         float lift = spring(id, !reduced && pressed == id ? 1.f : 0.f, press);
         float side = 24 * (1 + .18f * lift);
         oval(x, y + 30 + 2 * lift, side + 2, side + 2, black, int(20 + 30 * lift));
@@ -397,20 +421,19 @@ struct Controls {
             dy = float(animals[pet].avatarY);
         }
         int ratio = std::clamp(int(ceil(scale)), 2, 4);
-        Thumb key(pet, clip, int(factor * 100 + .5f), ratio, cfg.shading, cfg.colors[pet]);
-        Shot shot{pet, clip, ratio, cfg.shading, cfg.colors[pet], phase};
+        Thumb slot(pet, clip, int(factor * 100 + .5f), ratio, cfg.shading);
+        Shot shot{pet, clip, ratio, cfg.shading, cfg.style(pet), phase};
         shot.thumbnail = factor * f;
         if (preview.active()) {
-            auto cached = preview.thumb(key, shot);
-            if (!cached) {
-                pending = true;
+            auto cached = preview.thumb(slot, shot, pending);
+            if (!cached)
                 return;
-            }
             image(*g, *cached->bitmap, {x - 64, y + dy - 102, 128, 140});
             return;
         }
         if (thumbs.size() > 96)
             thumbs.clear();
+        auto key = std::make_pair(slot, shot.color);
         auto it = thumbs.find(key);
         if (it == thumbs.end()) {
             if (!snapshot && budget-- <= 0) {

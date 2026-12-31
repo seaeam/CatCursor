@@ -14,7 +14,7 @@ struct Window : SettingsView {
     bool done = false, error = false, tracking = false;
     double deadline = 0;
     int refreshRate = 60;
-    static constexpr UINT_PTR checkTimer = 100;
+    static constexpr UINT_PTR checkTimer = 100, pickerTimer = 101;
     bool automatic = false;
     std::future<updates::Package> release;
     std::future<std::vector<BYTE>> download;
@@ -115,7 +115,7 @@ struct Window : SettingsView {
         return 1. / ((playing >= 0 || gaze.moving()) ? 60 : 30);
     }
     void publish() {
-        if (pressed == Volume || pressed == Opacity)
+        if (isSlider(pressed))
             controlsDirty = true;
         else
             invalidate();
@@ -124,13 +124,13 @@ struct Window : SettingsView {
     }
     void sync() {
         auto next = shared->snapshot();
-        if ((pressed == Volume || pressed == Opacity) && next.pet == cfg.pet && next.paused == cfg.paused)
+        if (isSlider(pressed) && next.pet == cfg.pet && next.paused == cfg.paused)
             return;
         if (next.pet != cfg.pet) {
             playing = -1;
             family = familyOf(next.pet);
         }
-        if (cfg.pet != next.pet || cfg.zh != next.zh || cfg.tint() != next.tint() ||
+        if (cfg.pet != next.pet || cfg.zh != next.zh || cfg.style(cfg.pet) != next.style(next.pet) ||
             cfg.shading != next.shading)
             invalidate();
         else {
@@ -183,23 +183,60 @@ struct Window : SettingsView {
         } else if (!save && GetOpenFileName(&dialog))
             load(path);
     }
-    void color() {
+    DWORD paintFrame() {
+        double t = now();
+        bool live = (!cfg.paused && !reduced) || playing >= 0;
+        // Don't wait for the next 30 Hz breathing frame after input.
+        if (dirty || controlsDirty)
+            deadline = std::min(deadline, lastTick + interval());
+        if ((dirty || controlsDirty || live) && t >= deadline) {
+            POINT p{};
+            GetCursorPos(&p);
+            ScreenToClient(hwnd, &p);
+            auto area = render(t, local(p.x, p.y));
+            if (!IsRectEmpty(&area)) {
+                InvalidateRect(hwnd, &area, FALSE);
+                UpdateWindow(hwnd);
+            }
+            deadline = nextFrame(deadline, t, interval());
+        }
+        if (dirty || controlsDirty || live)
+            return DWORD(std::max(0., ceil((deadline - now()) * 1000)));
+        return INFINITE;
+    }
+    void color(bool stripe) {
         COLORREF custom[16]{};
         CHOOSECOLOR picker{sizeof(picker)};
-        int value = cfg.rgb();
+        const int pet = cfg.pet;
+        auto &dest = stripe ? cfg.stripes[pet] : cfg.colors[pet];
+        int value = stripe && dest.size() == 7 ? int(wcstol(dest.c_str() + 1, nullptr, 16))
+                    : cfg.tint().empty()       ? cfg.baseFur()
+                                              : cfg.rgb();
         picker.hwndOwner = hwnd;
         picker.lpCustColors = custom;
         picker.rgbResult = RGB(value >> 16, value >> 8, value);
         picker.Flags = CC_RGBINIT | CC_FULLOPEN;
-        if (ChooseColor(&picker)) {
-            wchar_t buf[8];
-            auto c = picker.rgbResult;
-            swprintf_s(buf, L"#%02X%02X%02X", GetRValue(c), GetGValue(c), GetBValue(c));
-            cfg.colors[cfg.pet] = buf;
-        }
+        // ChooseColor runs a nested message loop. Let the owner paint on
+        // its normal frame deadlines until the native dialog returns.
+        SetTimer(hwnd, pickerTimer, 16, nullptr);
+        BOOL accepted = ChooseColor(&picker);
+        KillTimer(hwnd, pickerTimer);
+        if (!accepted || pet != cfg.pet)
+            return;
+        wchar_t buf[8];
+        auto c = picker.rgbResult;
+        swprintf_s(buf, L"#%02X%02X%02X", GetRValue(c), GetGValue(c), GetBValue(c));
+        if (_wcsicmp(dest.c_str(), buf) == 0)
+            return;
+        dest = buf;
+        publish();
     }
     void activate(int id) {
         dirty = true;
+        if (id == Custom || id == CustomStripe) {
+            color(id == CustomStripe);
+            return;
+        }
         card.valid = false;
         if (id >= Pet && id < ActionId) {
             preview.clear();
@@ -217,14 +254,16 @@ struct Window : SettingsView {
                 return;
             transition(211);
             family = id - Group;
+            expanded = false;
             resetScroll();
             return;
-        } else if (id >= SizeChoice && id < SizeChoice + 3)
-            cfg.size = sizes[id - SizeChoice];
+        } else if (id >= Fur && id < Fur + 6)
+            cfg.colors[cfg.pet] = cfg.swatches()[id - Fur].hex;
         else if (id >= Pointer && id < Pointer + 3)
             cfg.pointer = id - Pointer;
         else if (id >= ActionId && id < Tile + int(std::size(actions))) {
             playing = id >= Tile ? actions[id - Tile] : id - ActionId;
+            wakingFromSleep = false;
             started = now();
             if (playing == 14 && shared)
                 PostMessage(shared->control, playCall, 0, 0);
@@ -318,11 +357,15 @@ struct Window : SettingsView {
             case Shading:
                 cfg.shading = !cfg.shading;
                 break;
-            case Original:
-                cfg.colors[cfg.pet].clear();
+            case ExpandPets:
+                expanded = !expanded;
+                resetScroll();
+                return;
+            case Stripes:
+                cfg.stripes[cfg.pet] = cfg.stripeMode() == L"off" ? L"auto" : L"off";
                 break;
-            case Custom:
-                color();
+            case AutoStripe:
+                cfg.stripes[cfg.pet] = L"auto";
                 break;
             case Import:
             case Export:
@@ -334,11 +377,10 @@ struct Window : SettingsView {
         publish();
     }
     void drag(float x) {
-        if (pressed != Volume && pressed != Opacity)
+        if (!isSlider(pressed))
             return;
-        int min = pressed == Volume ? 0 : 10;
-        int &value = pressed == Volume ? cfg.volume : cfg.opacity;
-        int update = sliderDrag.valueAt(x - offsetX, min);
+        int &value = sliderValue(pressed);
+        int update = sliderDrag.valueAt(x - offsetX);
         if (value != update) {
             value = update;
             publish();
@@ -370,9 +412,10 @@ struct Window : SettingsView {
         if (vk == VK_UP || vk == VK_DOWN || vk == VK_PRIOR || vk == VK_NEXT)
             wheel((vk == VK_UP || vk == VK_PRIOR ? -1.f : 1.f) *
                   (vk == VK_UP || vk == VK_DOWN ? 44.f : 260.f));
-        if ((vk == VK_LEFT || vk == VK_RIGHT) && (focus == Volume || focus == Opacity)) {
-            int &value = focus == Volume ? cfg.volume : cfg.opacity;
-            value = std::clamp(value + (vk == VK_RIGHT ? 1 : -1), focus == Volume ? 0 : 10, 100);
+        if ((vk == VK_LEFT || vk == VK_RIGHT) && isSlider(focus)) {
+            int &value = sliderValue(focus);
+            auto range = sliderRange(focus);
+            value = std::clamp(value + (vk == VK_RIGHT ? 1 : -1), range.minimum, range.maximum);
             publish();
         }
     }
@@ -381,6 +424,8 @@ struct Window : SettingsView {
         PointF pt = local(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
         switch (msg) {
         case WM_TIMER:
+            if (wp == pickerTimer && frame.dib && IsWindowVisible(hwnd) && !IsIconic(hwnd))
+                paintFrame();
             if (wp == checkTimer && cfg.checkUpdates)
                 startUpdate(true, false);
             return 0;
@@ -483,11 +528,10 @@ struct Window : SettingsView {
             dirty = true;
             if (pressed) {
                 SetCapture(hwnd);
-                if (pressed == Volume || pressed == Opacity)
-                    sliderDrag.begin(pt.X - offsetX, pressed == Volume ? cfg.volume : cfg.opacity,
-                                     pressed == Volume ? 0 : 10);
+                if (isSlider(pressed))
+                    sliderDrag.begin(pt.X - offsetX, sliderValue(pressed), sliderRange(pressed));
                 drag(pt.X);
-            } else if (pt.Y >= 0 && pt.Y < 78 && pt.X < 540) {
+            } else if (pt.Y >= 0 && pt.Y < 78 && pt.X < 704) {
                 ReleaseCapture();
                 SendMessage(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, GetMessagePos());
             }
@@ -588,24 +632,7 @@ struct Window : SettingsView {
                     init(true);
                     initialized = true;
                 }
-                double t = now();
-                bool live = (!cfg.paused && !reduced) || playing >= 0;
-                // Don't wait for the next 30 Hz breathing frame after input.
-                if (dirty || controlsDirty)
-                    deadline = std::min(deadline, lastTick + interval());
-                if ((dirty || controlsDirty || live) && t >= deadline) {
-                    POINT p{};
-                    GetCursorPos(&p);
-                    ScreenToClient(hwnd, &p);
-                    auto area = render(t, local(p.x, p.y));
-                    if (!IsRectEmpty(&area)) {
-                        InvalidateRect(hwnd, &area, FALSE);
-                        UpdateWindow(hwnd);
-                    }
-                    deadline = nextFrame(deadline, t, interval());
-                }
-                if (dirty || controlsDirty || live)
-                    delay = DWORD(std::max(0., ceil((deadline - now()) * 1000)));
+                delay = paintFrame();
             }
             DWORD count = 0;
             if (tick.handle && delay > 0 && delay != INFINITE) {

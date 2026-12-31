@@ -8,7 +8,7 @@
 #include <tuple>
 
 namespace ui {
-using Thumb = std::tuple<int, int, int, int, bool, wstring>;
+using Thumb = std::tuple<int, int, int, int, bool>;
 struct Shot {
     int pet, clip, ratio;
     bool shaded;
@@ -22,7 +22,7 @@ struct Shot {
                phase == s.phase && facing == s.facing && weight == s.weight && tracking == s.tracking &&
                x == s.x && y == s.y && hx == s.hx && hy == s.hy;
     }
-    int width() const { return thumbnail ? 128 : clip == 3 ? 232 : 360; }
+    int width() const { return thumbnail ? 128 : clip == 3 ? 248 : 360; }
     int height() const { return thumbnail ? 140 : clip == 3 ? 212 : 312; }
     int baseline() const { return thumbnail ? 102 : height() / 2 + (clip == 3 ? 71 : 84); }
     const double *sample(Motion &vm) const {
@@ -80,7 +80,9 @@ class Preview {
     std::condition_variable wake;
     std::optional<Shot> latest, requested;
     std::deque<std::pair<Thumb, Shot>> queue;
-    std::map<Thumb, Sprite> ready;
+    // One image per pose and size. A tint change replaces the displayed
+    // sprite only once its new pixels have been painted.
+    std::map<Thumb, std::pair<wstring, Sprite>> ready;
     unsigned revision = 0;
     Frame current{};
     std::thread worker;
@@ -116,11 +118,12 @@ class Preview {
                 auto result = std::make_shared<draw::Surface>();
                 shot.draw(vm, painter, *result);
                 lock.lock();
-                if (!queue.empty() && queue.front().first == key)
-                    queue.pop_front();
-                if (ready.size() >= 72)
+                if (queue.empty() || queue.front().first != key || queue.front().second.color != shot.color)
+                    continue;
+                queue.pop_front();
+                if (ready.size() >= 72 && ready.find(key) == ready.end())
                     ready.clear();
-                ready[key] = std::move(result);
+                ready[key] = {std::move(shot.color), std::move(result)};
                 ++revision;
             }
         }
@@ -163,18 +166,23 @@ class Preview {
         latest.reset();
         requested.reset();
     }
-    Sprite thumb(const Thumb &key, const Shot &shot) {
+    Sprite thumb(const Thumb &key, const Shot &shot, bool &pending) {
         std::lock_guard<std::mutex> hold(mutex);
         check(!failed);
         auto found = ready.find(key);
-        if (found != ready.end())
-            return found->second;
-        for (const auto &entry : queue)
-            if (entry.first == key)
-                return {};
+        Sprite previous = found == ready.end() ? nullptr : found->second.second;
+        const bool missing = !previous || found->second.first != shot.color;
+        pending |= missing;
+        for (auto &entry : queue)
+            if (entry.first == key) {
+                entry.second.color = shot.color;
+                return previous;
+            }
+        if (!missing)
+            return previous;
         queue.emplace_back(key, shot);
         wake.notify_one();
-        return {};
+        return previous;
     }
     Frame request(const Shot &shot) {
         std::lock_guard<std::mutex> hold(mutex);

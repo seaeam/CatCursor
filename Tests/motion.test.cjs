@@ -418,6 +418,21 @@ test('standing and sitting keep the ear flicks even when the body uses its neutr
     }
 });
 
+test('cat stripes can be tinted, hidden and restored without changing the original coat',()=>{
+    for(const key of ['black','orange','scottishFold','japaneseBobtail','britishShorthair','munchkin',
+                      'ragdoll','bengal','sphynx','persian']) {
+        const sample=style=>{
+            const data=world.samplePet(key,'sit',.15,0,true,style,2);
+            return data.slice(0,data[0]);
+        };
+        const original=sample(''), plain=sample('#986131|off');
+        assert.notDeepEqual(sample('#986131|auto'),plain,key+' match fur');
+        assert.ok(sample('#986131|#5212A1').includes(0x5212a1),key+' custom pattern');
+        assert.deepEqual(sample('#986131|off'),plain,key+' hide pattern');
+        assert.deepEqual(sample(''),original,key+' restore original');
+    }
+});
+
 test('every action has a distinct performance for each pet, independent of colour and proportions',()=>{
     // Compare motion relative to frame zero, before applying the breed's
     // dimensions. Ignore the face, the tail, the spinner and other effects.

@@ -39,10 +39,12 @@ foreach ($mode in 'self-test','render-settings','benchmark','benchmark-desktop',
 | 产物 | 检查内容 |
 | --- | --- |
 | `self-test.txt` | 36 种宠物的动作和预览边界，1×、2×、4× 采样下原生和脚本绘图指令的一致性，眨眼时的虹膜颜色、旧配置兼容性、预设往返、Win32 控件和桌面图层 |
-| `windows-settings/` | 24 张中文和英文设置预览图，包含四组新增宠物和「通用」里的软件更新控件 |
+| `windows-settings/` | 28 张中文和英文设置预览图，包含毛色、条纹、大小、四组新增宠物和「通用」里的软件更新控件 |
 | `benchmark.txt` | 桌面交付与设置合成共用消息循环的压力测试，另测设置预览、切换、模型计算与绘制耗时 |
 | `benchmark-desktop.txt` | 按应用的线程分工，分开驱动 120 Hz 桌面与 60 Hz 设置面板。首秒预热后统计桌面图层交付间隔、提交和设置合成耗时 |
 | `benchmark-pets.txt` | 逐只测量跟随和拖动毛线球各 160 帧、16 个动作共 446 帧。按动作报告中位数、P95、最大耗时和超过 120 Hz、60 Hz 帧预算的次数 |
 | `benchmark-stages.tsv` | 同一轮实测逐帧记录动作和绘图指令生成、读取共享缓冲区、原生绘制及总耗时，单位为毫秒。预热帧和 `all_clips` 汇总行不计入此表 |
+
+在有图形桌面的 Windows 会话中，可在 PowerShell 执行 `$env:CAT_TEST_COLOR_PANEL = "1"` 后运行 `--self-test`。测试会自动打开、取消毛色与条纹对话框，检查预览是否持续更新以及取消时是否保留原配色。结束后用 `Remove-Item Env:CAT_TEST_COLOR_PANEL` 关闭这项测试。
 
 性能测试使用离屏窗口，不包含显示器实际刷新延迟。请在同一台设备和相同缩放设置下比较不同构建。在项目根目录运行 `.\scripts\test-windows.ps1` 可以构建本机版本并把日志和截图保留在 `dist/` 下。提交钩子使用临时目录，结束时会清理这些产物。

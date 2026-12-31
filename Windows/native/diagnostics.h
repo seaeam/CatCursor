@@ -421,6 +421,10 @@ inline void screenshots(ui::Window &v) {
             v.cfg = Config{};
             v.cfg.zh = zh;
             v.cfg.pet = pet;
+            if (wstring(name) == L"stripes") {
+                v.cfg.colors[pet] = L"#987253";
+                v.cfg.stripes[pet] = L"auto";
+            }
             if (id == ui::Settings && tab == 0) {
                 v.cfg.pointer = Paw;
                 v.cfg.front = true;
@@ -436,6 +440,8 @@ inline void screenshots(ui::Window &v) {
         render(L"home", 0, 0);
         render(L"wild", ui::Pets, 10);
         render(L"cats", ui::Pets, 0);
+        render(L"stripes", ui::Pets, 0);
+        render(L"dog", ui::Pets, 2);
         for (auto key : {L"japaneseBobtail", L"borderCollie", L"axolotl", L"tiger"})
             render(key, ui::Pets, petIndex(key));
         render(L"cursor", ui::Settings, 0);
@@ -450,6 +456,11 @@ inline void screenshots(ui::Window &v) {
         v.phase = ui::SettingsView::Phase::Idle;
         render(L"states", ui::States, 0);
     }
+}
+inline void CALLBACK cancelTestDialog(HWND owner, UINT, UINT_PTR, DWORD) {
+    HWND dialog = GetLastActivePopup(owner);
+    if (dialog != owner && GetWindow(dialog, GW_OWNER) == owner)
+        PostMessage(dialog, WM_COMMAND, IDCANCEL, 0);
 }
 inline void selfTest(ui::Window &v, HINSTANCE instance) {
     std::ofstream log("self-test.txt");
@@ -492,7 +503,8 @@ inline void selfTest(ui::Window &v, HINSTANCE instance) {
     cfg.nextUpdateCheck = 1800000000;
     cfg.colors[1] = L"#F4C084";
     cfg.opacity = 61;
-    cfg.size = 116;
+    cfg.size = 78;
+    cfg.stripes[1] = L"#59301D";
     Config other;
     auto json = cfg.preset();
     require(other.importPet(v.vm, wide(json.data(), int(json.size()))) && other.preset() == json,
@@ -501,7 +513,7 @@ inline void selfTest(ui::Window &v, HINSTANCE instance) {
     std::stringstream saved;
     cfg.write(saved);
     other.read(saved);
-    require(other.preset() == json, "settings round-trip");
+    require(other.preset() == json && other.style(1) == L"#F4C084|#59301D", "settings round-trip");
     require(other.installUpdates && other.nextUpdateCheck == cfg.nextUpdateCheck, "update persistence");
     require(std::async(std::launch::async, [] {
         const auto &version = updates::current();
@@ -674,7 +686,7 @@ inline void selfTest(ui::Window &v, HINSTANCE instance) {
     v.render(0, {});
     RECT before{}, after{};
     GetWindowRect(v.hwnd, &before);
-    int grab = int(ui::SliderDrag::center(v.cfg.volume, 0)) + 9;
+    int grab = int(ui::volumeTrack.center(v.cfg.volume)) + 9;
     SendMessage(v.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(grab, 323));
     require(v.cfg.volume == 60, "edge grab must not move slider");
     SendMessage(v.hwnd, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(649, 325));
@@ -711,12 +723,72 @@ inline void selfTest(ui::Window &v, HINSTANCE instance) {
     click(859, 252);
     require(!v.cfg.sounds, "toggle");
     click(900, 40);
+    auto selectControl = [&](int id) {
+        auto it = std::find_if(v.hits.begin(), v.hits.end(), [id](auto &h) { return h.id == id; });
+        require(it != v.hits.end(), "control is missing");
+        auto r = it->rect;
+        click(int(r.X + r.Width / 2), int(r.Y + r.Height / 2));
+    };
+    v.activate(ui::Group);
+    v.activate(ui::Pet);
+    v.render(0, {});
+    selectControl(ui::Fur + 5);
+    selectControl(ui::Stripes);
+    require(v.cfg.style(0) == L"#987253|auto", "fur and stripes");
+    if (GetEnvironmentVariableW(L"CAT_TEST_COLOR_PANEL", nullptr, 0)) {
+        // Optional integration check for an interactive Windows session. The
+        // common dialog pumps its own messages while the owner is disabled.
+        SetWindowPos(v.hwnd, nullptr, -4000, -4000, 0, 0, SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
+        ShowWindow(v.hwnd, SW_SHOWNOACTIVATE);
+        for (int id : {ui::Custom, ui::CustomStripe}) {
+            v.reduced = false;
+            v.dirty = true;
+            v.render(now(), {});
+            const auto start = v.lastTick;
+            const auto before = v.cfg.preset();
+            require(SetTimer(v.hwnd, 502, 350, cancelTestDialog) != 0, "picker test timer");
+            v.activate(id);
+            KillTimer(v.hwnd, 502);
+            require(v.lastTick > start + .05 && v.top.valid && v.strip.valid &&
+                        v.cfg.preset() == before, "frozen or invalidated on colour dialog cancel");
+        }
+        ShowWindow(v.hwnd, SW_HIDE);
+        v.layout(953, 640);
+        v.render(0, {});
+        log << "Native fur and stripe dialogs kept the preview moving and cancelled cleanly" << std::endl;
+    }
+    selectControl(ui::Stripes);
+    selectControl(ui::Fur);
+    require(v.cfg.tint().empty() && v.cfg.stripeMode() == L"off", "restore original fur");
+    v.activate(ui::Group + 1);
+    v.activate(ui::Pet + 2);
+    v.render(0, {});
+    selectControl(ui::Fur + 2);
+    require(v.cfg.tint() == L"#2D2928", "dog colour");
+    selectControl(ui::PetSize);
+    require(v.cfg.size == 85 || v.cfg.size == 86, "continuous pet size");
+    v.focus = ui::PetSize;
+    v.key(VK_RIGHT);
+    require(v.cfg.size == 86 || v.cfg.size == 87, "size key");
+    v.activate(ui::Tile + 4);
+    const double rest = v.started;
+    v.render(rest + .1, {120, 180});
+    v.render(rest + .6, {120, 180});
+    require(v.playing == 6, "rest ended without pointer movement");
+    v.render(rest + .7, {121, 180});
+    require(v.playing == 7 && v.wakingFromSleep, "rest did not wake on pointer movement");
+    v.render(rest + 4, {});
+    require(v.playing < 0, "wake preview did not finish");
+    log << "Fur swatches, stripes, size and keyboard passed" << std::endl;
     click(885, 181);
     click(771, 267);
     require(v.cfg.pet == 10, "choose panda");
     for (int family = 0; family < int(std::size(families)); ++family) {
         v.activate(ui::Group + family);
         v.render(0, {});
+        if (std::count_if(std::begin(animals), std::end(animals),
+                          [family](const auto &a) { return a.family == family; }) > 3)
+            selectControl(ui::ExpandPets);
         for (int i = 0; i < int(std::size(animals)); ++i) {
             if (familyOf(i) != family)
                 continue;
@@ -726,7 +798,7 @@ inline void selfTest(ui::Window &v, HINSTANCE instance) {
         }
     }
     v.snapshot = v.reduced = false;
-    click(771, 547);
+    selectControl(ui::Pet + petIndex(L"tiger"));
     require(v.cfg.pet == petIndex(L"tiger") && v.playing < 0, "last wild pet");
     require(v.controlsDirty && v.lifting.size() == 2 && v.card.valid, "only the two selected cells move");
     for (int i = 0; i < 100 && (v.controlsDirty || v.dirty); ++i)
@@ -741,9 +813,36 @@ inline void selfTest(ui::Window &v, HINSTANCE instance) {
     require(v.lifting.empty() && std::equal(settled.begin(), settled.end(), card.pixels),
             "cached selection differs from full card");
     log << "Selection animation and cached card agree with full redraw" << std::endl;
+    {
+        ui::Preview preview;
+        preview.start();
+        ui::Thumb slot(0, 3, 55, 2, true);
+        ui::Shot shot{0, 3, 2, true, L"#987253", .75};
+        shot.thumbnail = .55f;
+        auto waitForTint = [&] {
+            const double end = now() + 8;
+            for (;;) {
+                bool pending = false;
+                auto image = preview.thumb(slot, shot, pending);
+                if (image && !pending)
+                    return image;
+                require(now() < end, "thumbnail worker timeout");
+                Sleep(3);
+            }
+        };
+        auto first = waitForTint();
+        shot.color = L"#987253|#5E361B";
+        bool pending = false;
+        auto retained = preview.thumb(slot, shot, pending);
+        require(pending && retained == first, "thumbnail disappeared while changing tint");
+        require(waitForTint() != first, "new tint never appeared");
+        log << "Colour changes retained the previous thumbnail until replacement" << std::endl;
+    }
     v.wheel(v.maxScroll);
     v.render(0, {});
-    click(649, 499);
+    auto opacity = std::find_if(v.hits.begin(), v.hits.end(), [](auto &h) { return h.id == ui::Opacity; });
+    require(opacity != v.hits.end(), "opacity visible");
+    click(649, int(opacity->rect.Y + 15));
     require(v.cfg.opacity == 10, "opacity drag");
     click(754, 42);
     click(675, 216);

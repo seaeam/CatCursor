@@ -242,7 +242,7 @@ function petPatterns({visibility,mask,spot,eyeRim}) {
         } else if (key==='jackRussell') {
             skin.patch('#B75A29',2.65,.97,.85,.76,.23);
             skin.patch('#7C3929',-1.96,.67,.39,.42);
-        } else if (key==='bengal') {
+        } else if (key==='bengal' && s.tabby) {
             for (const side of sides) {
                 for (const [a,e,rx,ry] of [[.65,.42,.13,.19],[1.02,.79,.17,.22],[1.23,.17,.12,.21],
                         [1.55,.62,.14,.22],[1.78,-.02,.14,.17],[2.14,.5,.16,.23],[2.39,.08,.12,.17],
@@ -281,7 +281,7 @@ function petPatterns({visibility,mask,spot,eyeRim}) {
             spot(c,ankle.x+dx*reach,ankle.y+dy*reach,cuff+reach*hypot(dx,dy),cuff,
                 s.socks,1,atan2(dy,dx));
         }
-        if (key==='tiger' || key==='bengal') {
+        if (s.tabby && (key==='tiger' || key==='bengal')) {
             const a=t.project(leg.knee), b=t.project(leg.hip);
             const dx=b.x-paw.x, dy=b.y-paw.y;
             const d=hypot(dx,dy);
@@ -434,7 +434,7 @@ function petPatterns({visibility,mask,spot,eyeRim}) {
             }
             if (key==='tiger'||key==='wolf'||key==='otter'||key==='borderCollie')
                 patch(cream,side*.49,.55,.187,.08,-side*.17);
-            if(key==='bengal'||key==='tiger'||key==='munchkin') {
+            if(s.tabby && (key==='bengal'||key==='tiger'||key==='munchkin')) {
                 for(const x of [.72,.84,1.03]) patch(s.tabby,side*x,-.17-(x-.8)*.25,.042,.057);
             }
         }

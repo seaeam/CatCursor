@@ -54,6 +54,18 @@ function same(a, b, label) {
     }
 }
 
+test('intermediate sizes and stripe colours survive presets and match both native previews',()=>{
+    const preset={coat:'black',color:'#987253',shading:true,scale:.78,opacity:.85,stripes:'#633518'};
+    assert.equal(win.dispatch(6,JSON.stringify(preset)),'black #987253 1 78 85 #633518');
+    for(const bad of [{scale:.54},{scale:1.17},{stripes:'red'},{stripes:5}])
+        assert.equal(win.dispatch(6,JSON.stringify({...preset,...bad})),'');
+    for(const coat of ['black','orange','bengal','dog']) for(const phase of [.164,.7]) {
+        const style=coat==='dog' ? '#2D2928' : '#987253|#633518';
+        const args=[coat,'sit',phase,.2,true,style];
+        same(mac.samplePet(...args,2),win.dispatch(5,...args,1,0,0,0,0,false,2),coat+' '+phase);
+    }
+});
+
 test('all pets and actions emit identical drawing commands at equal sampling density', () => {
     assert.equal(pets.length, 36);
     const clips = Object.keys(mac.CatClips.clips);

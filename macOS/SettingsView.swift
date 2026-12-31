@@ -72,7 +72,6 @@ struct Preferences: View {
         Text(l("猫猫光标", "Cat cursor")).font(.pet(20, bold: true))
         Spacer()
       }.offset(y: 5).frame(height: 60).overlay { TitleDragRegion() }
-      pill(l("浏览更多宠物", "Browse more pets"), 157, .pets)
       pill(l("全部动作", "All states"), 98, .states).padding(.leading, 8)
       Button {
         model.open(.settings)
@@ -212,7 +211,7 @@ struct PetPicture: View {
 
   var body: some View {
     let (phase, factor, y) = pose
-    let color = model.defaults.string(forKey: "color." + pet.key) ?? ""
+    let color = model.style(pet)
     let offset = avatar ? pet.avatarY : y
     let shot = PetFrame(
       coat: pet.key, color: color, shading: model.shading,
@@ -243,7 +242,7 @@ private struct Stage: View {
       let shot =
         current.map { action in
           PetFrame(
-            coat: model.pet.key, color: model.color, shading: model.shading,
+            coat: model.pet.key, color: model.style(model.pet), shading: model.shading,
             clip: action.name, phase: 0,
             scale: PetFrame.stageScale(for: action.name),
             facing: facing, pixels: pixels)
@@ -254,7 +253,8 @@ private struct Stage: View {
         } else {
           LivePreview(
             renderer: model.renderer, shot: shot, start: current?.start,
-            duration: current?.duration ?? 4, visible: model.visible, frozen: frozen
+            duration: current?.duration ?? 4, fromSleep: current?.fromSleep == true,
+            visible: model.visible, frozen: frozen
           )
           .frame(width: 360, height: 312).offset(y: -91)
         }

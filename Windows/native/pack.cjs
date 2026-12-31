@@ -11,6 +11,14 @@ require('../../macOS/animals.js');
 const preferences = read('../../macOS/Preferences.swift');
 const clips = [...preferences.matchAll(/\("(\w+)", "([^"]+)"\)/g)]
   .filter(m=>CatClips.clips[m[1]]);
+// Share the exact labels, order and #RRGGBB values with the Swift drawer.
+const palettes = [...preferences.matchAll(/static let (\w+) = \[\s*(FurOption\([\s\S]*?)\s*\]/g)]
+    .map(([,key,text])=>{
+        const rows = [...text.matchAll(/FurOption\("([^"]+)", "([^"]+)", "(#[\da-fA-F]{6}|)"\)/g)];
+        if (rows.length!==6 || rows.filter(m=>!m[3]).length!==1) throw Error('Bad palette: '+key);
+        return 'constexpr FurOption '+key+'Fur[] = {\n'+rows.map(([,zh,en,hex])=>
+            '    {L"'+zh+'", L"'+en+'", L"'+hex+'"}').join(',\n')+'\n};';
+    });
 const catalog = read('../../macOS/Volume.swift');
 const families = preferences.match(/enum Family[^{]+\{\s*case ([^\n]+)/)[1].split(', ');
 const titles = new Map([...preferences.matchAll(/case \.(\w+): return l\("([^"]+)", "([^"]+)"\)/g)]
@@ -24,6 +32,8 @@ const script = [...sources,'kernels.js','runtime.js'].map(read).join('\n;\n');
 const code = transformSync(script,{target:'es2015',charset:'ascii',format:'iife',legalComments:'none'}).code;
 write('motion.js','this.globalThis=this;\n'+read('compat.js')+'\n'+code);
 write('catalog.h',`#pragma once
+struct FurOption { const wchar_t *zh, *en, *hex; };
+${palettes.join('\n')}
 struct Family { const wchar_t *zh,*en; };
 constexpr Family families[]={
 ${families.map(key=>`    {L"${titles.get(key)[0]}",L"${titles.get(key)[1]}"}`).join(',\n')}

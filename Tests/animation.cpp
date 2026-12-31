@@ -86,20 +86,20 @@ int main() {
         assert(std::abs(deadline - 300 * dt) < 1e-8);
         assert(nextFrame(1., 2., dt) > 2.);
     }
-    for (int minimum : {0, 10}) {
+    for (auto range : {volumeTrack, opacityTrack, sizeTrack}) {
         SliderDrag slider;
-        for (int value = minimum; value <= 100; value++) {
-            float center = slider.center(value, minimum);
+        for (int value = range.minimum; value <= range.maximum; value++) {
+            float center = range.center(value);
             for (float delta : {-11.f, 0.f, 11.f}) {
-                slider.begin(center + delta, value, minimum);
-                assert(slider.valueAt(center + delta, minimum) == value);
-                assert(slider.valueAt(2000, minimum) == 100);
-                assert(slider.valueAt(-2000, minimum) == minimum);
+                slider.begin(center + delta, value, range);
+                assert(slider.valueAt(center + delta) == value);
+                assert(slider.valueAt(2000) == range.maximum);
+                assert(slider.valueAt(-2000) == range.minimum);
             }
         }
-        slider.begin(649, 100, minimum);
-        assert(slider.valueAt(649, minimum) == minimum);
-        assert(slider.valueAt(892, minimum) == 100);
+        slider.begin(range.left, range.maximum, range);
+        assert(slider.valueAt(range.left) == range.minimum);
+        assert(slider.valueAt(range.left + range.width) == range.maximum);
     }
     assert(mixPixel(0xff0000ff, 0xffff0000, 0) == 0xff0000ff);
     assert(mixPixel(0xff0000ff, 0xffff0000, 256) == 0xffff0000);

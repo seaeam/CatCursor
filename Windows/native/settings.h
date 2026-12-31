@@ -27,7 +27,6 @@ struct SettingsView : Controls {
     struct PetCell {
         int pet;
         float x, y;
-        bool compact;
     };
     std::vector<PetCell> lifting;
     Surface liveCard, previousCard;
@@ -204,8 +203,8 @@ struct SettingsView : Controls {
             if (s.clip)
                 segment(s.first, s.index, s.rect, s.names);
         for (auto o : card.overlays.controls) {
-            if (o.id == Volume || o.id == Opacity)
-                track(o.id, o.y, o.id == Volume ? cfg.volume : cfg.opacity, o.id == Volume ? 0 : 10);
+            if (isSlider(o.id))
+                track(o.id, o.y);
             else
                 toggle(o.id, o.x, o.y, o.on, o.big);
         }
@@ -236,8 +235,11 @@ struct SettingsView : Controls {
         controlsDirty = animating || missing;
     }
 
+    bool expanded = false;
     int drawer = 0, lastDrawer = 0, tab = 0, family = 0, playing = -1;
     double started = 0, lastTick = 0;
+    bool wakingFromSleep = false;
+    PointF restPointer{};
     unsigned presented = 0;
     int displayedOpacity = -1;
     float center = 649, maxScroll = 0, scrollTarget = 0, scrollPos = 0, progress = 0;
@@ -253,8 +255,10 @@ struct SettingsView : Controls {
         drawer = drawer == id ? None : id;
         if (drawer)
             lastDrawer = drawer;
-        if (drawer == Pets)
+        if (drawer == Pets) {
+            expanded = false;
             family = familyOf(cfg.pet);
+        }
         if (drawer == Settings)
             tab = 0;
         resetScroll();
@@ -269,7 +273,6 @@ struct SettingsView : Controls {
     void header() {
         image(*g, *brand, {23.5f, 22.5f, 47, 47});
         label(tr(L"猫猫光标", L"Cat cursor"), 73, 46, 350, 20, true);
-        pill(Pets, {545, 20, 157, 43}, tr(L"浏览更多宠物", L"Browse more pets"));
         pill(States, {710, 20, 98, 43}, tr(L"全部动作", L"All states"));
         hit(Settings, {813, 17, 48, 48});
         float rotation = spring(5000, drawer == Settings ? 1.f : 0.f, drawerCurve);
@@ -456,7 +459,7 @@ struct SettingsView : Controls {
         box({633, 218, 275, 262}, 20, gray);
         row(Sounds, 218, 66, tr(L"动物音效", L"Sounds"),
             tr(L"播放宠物的叫声和互动音效", L"The noises your animal makes"), cfg.sounds);
-        slider(Volume, 294, tr(L"音量", L"Volume"), cfg.volume, 0);
+        slider(Volume, 294, tr(L"音量", L"Volume"));
         divider(347);
         row(Startup, 347, 64, tr(L"登录时启动", L"Start with Windows"),
             tr(L"登录 Windows 时自动打开", L"Opens when you sign in"), cfg.startup);
@@ -479,77 +482,139 @@ struct SettingsView : Controls {
             tr(L"隐藏后重新打开应用即可返回设置", L"Reopen the app if the icon is hidden"), cfg.icon);
         maxScroll = 117 + dy;
     }
+    const wchar_t *drawerName(int i) const {
+        return i == 0 ? tr(L"短毛猫", L"Shorthair") : i == 2 ? tr(L"小狗", L"Dog") : cfg.name(i);
+    }
     void petCell(PetCell cell) {
-        auto [i, x, y, compact] = cell;
+        auto [i, x, y] = cell;
         bool chosen = i == cfg.pet;
         float lift = spring(Pet + i, chosen ? 1.f : 0.f);
-        oval(x, y + (compact ? 22 : 27), 77, compact ? 23 : 29,
+        oval(x, y + 22, 77, 23,
              mix(gray, gold, std::clamp(lift, 0.f, 1.f)));
         picture(i, 3, x + 4, y + 2 - 3 * lift, .57f);
-        const wstring name = cfg.name(i);
+        const wstring name = drawerName(i);
         const auto space = name.find(L' ');
-        float textY = y + (compact ? 44 : 56);
+        float textY = y + 44;
         if (name.size() > 12 && space != wstring::npos) {
             label(name.substr(0, space), x - 46, textY, 92, 12.6f, chosen, black, true);
             label(name.substr(space + 1), x - 46, textY + 14, 92, 12.6f, chosen, black, true);
         } else
             label(name, x - 46, textY, 92, 12.6f, chosen, black, true);
     }
-    void petsPage() {
-        const auto count = std::count_if(std::begin(animals), std::end(animals),
-                                         [this](const auto &pet) { return pet.family == family; });
-        const bool compact = count > 9;
-        const float step = compact ? 99.f : 120.f;
-        int n = 0;
-        for (int i = 0; i < int(std::size(animals)); i++)
-            if (familyOf(i) == family) {
-                float x = 671.5f + 98.8f * (n % 3), y = (compact ? 247.f : 256.f) + step * (n / 3);
-                hit(Pet + i, {x - 45, y - (compact ? 34.f : 37.f), 90, step - 1});
-                auto it = springs.find(Pet + i);
-                if (!snapshot && !reduced && it != springs.end() &&
-                    (it->second.x != (i == cfg.pet ? 1. : 0.) || it->second.v))
-                    lifting.push_back({i, x, y, compact});
-                else
-                    petCell({i, x, y, compact});
-                ++n;
-            }
-        float d = step * ((n - 1) / 3) - (compact ? 21 : 0);
-        box({633, 348 + d, 275, 59}, 20, gray);
-        label(tr(L"拖入 .catcursor 文件", L"Drop a .catcursor file here"), 649, 378 + d, 169, 13.6f);
-        pill(Import, {823, 359 + d, 73, 36}, tr(L"添加文件", L"Add file"), 13);
-        box({633, 423 + d, 275, 69}, 20, gray);
-        row(Shading, 423 + d, 69, tr(L"光影", L"Shading"), tr(L"柔和的高光和阴影", L"Soft light and shadow"),
-            cfg.shading);
-        label(wstring(cfg.name(cfg.pet)) + tr(L"配色", L" colours"), 633, 532 + d, 275, 15, true);
-        bool orig = cfg.tint().empty();
-        hit(Original, {633, 554 + d, 133, 43});
-        hit(Custom, {774, 554 + d, 134, 43});
-        box({spring(Original, orig ? 633.f : 774.f), 554 + d, 133, 43}, 22, gold);
-        oval(655, 575 + d, 28, 28, animals[cfg.pet].ink);
-        label(cfg.pet == 0    ? tr(L"黑色", L"Black")
-              : cfg.pet == 10 ? tr(L"红色", L"Red")
-                              : tr(L"原色", L"Original"),
-              680, 575 + d, 83, 13.5f, orig);
-        if (!orig)
-            oval(796, 575 + d, 28, 28, cfg.rgb());
-        else if (561 + d + offsetY < 621 && 589 + d + offsetY > clipTop - 2) {
-            int spectrum[] = {0xec285e, 0xf75322, 0xecc32a, 0x20c680, 0x1ca5ef, 0x613cfa, 0xec285e};
+    void swatch(float x, float y, float side, int color) {
+        if (color >= 0) {
+            oval(x, y, side, side, color);
+        } else {
+            constexpr int spectrum[] = {0xec285e, 0xf75322, 0xecc32a, 0x20c680, 0x1ca5ef, 0x613cfa, 0xec285e};
             for (int k = 0; k < 72; k++) {
                 SolidBrush b(ink(mix(spectrum[k / 12], spectrum[k / 12 + 1], (k % 12) / 12.f)));
-                g->FillPie(&b, 782.f, 561 + d, 28.f, 28.f, float(k * 5 - 55), 7.f);
+                g->FillPie(&b, x - side / 2, y - side / 2, side, side, float(k * 5 - 55), 7.f);
             }
         }
-        label(tr(L"自定义", L"Custom"), 820, 575 + d, 83, 13.5f, !orig);
-        label(tr(L"宠物大小", L"Pet size"), 633, 634 + d, 275, 15, true);
-        segment(SizeChoice,
-                cfg.size == 55   ? 0
-                : cfg.size == 95 ? 1
-                                 : 2,
-                {633, 655 + d, 275, 43}, {tr(L"小", L"Small"), tr(L"中", L"Medium"), tr(L"大", L"Large")});
-        box({633, 714 + d, 275, 85}, 20, gray);
-        slider(Opacity, 739 + d, tr(L"不透明度", L"Opacity"), cfg.opacity, 10);
-        pill(Export, {633, 815 + d, 275, 49}, tr(L"导出宠物文件", L"Export pet file"), 14, gray);
-        maxScroll = 269 + d;
+        Pen pen(ink(black, 34), 1.2f);
+        g->DrawEllipse(&pen, x - side / 2, y - side / 2, side, side);
+    }
+    void choice(int id, float x, float y, float w, const wchar_t *text, int rgb, bool selected) {
+        RectF bounds{x, y, w, 39};
+        if (selected || hover == id || id == CustomStripe)
+            box(bounds, 19.5f, selected ? gold : hover == id ? 0xe0e0de : paper);
+        swatch(x + 20.5f, y + 19.5f, 25, rgb);
+        label(text, x + 41, y + 19.5f, w - 47, 13, selected);
+        hit(id, bounds);
+    }
+    float coatOptions(float y) {
+        auto palette = cfg.swatches();
+        bool custom = true;
+        for (int i = 0; i < 6; ++i) {
+            auto &o = palette[i];
+            bool selected = _wcsicmp(o.hex, cfg.tint().c_str()) == 0;
+            custom &= !selected;
+            int rgb = *o.hex ? int(wcstol(o.hex + 1, nullptr, 16)) : cfg.baseFur();
+            choice(Fur + i, 633.f + 141.5f * (i % 2), y + 32 + 44 * (i / 2), 133.5f,
+                   tr(o.zh, o.en), rgb, selected);
+        }
+        label(wstring(drawerName(cfg.pet)) + tr(L"配色", L" colours"), 633, y + 13.5f, 184, 15, true);
+        RectF r{825, y, 83, 27};
+        box(r, 13.5f, custom ? gold : gray);
+        swatch(842, y + 13.5f, 17, custom ? cfg.rgb() : -1);
+        label(tr(L"自定义", L"Custom"), 856, y + 13.5f, 46, 12, custom);
+        hit(Custom, r);
+        y += 171;
+        if (cfg.isCat()) {
+            auto mode = cfg.stripeMode();
+            bool on = mode != L"off", match = mode == L"auto";
+            float height = on ? 95.f : 47.f;
+            box({633, y, 275, height}, 18, gray);
+            hit(Stripes, {633, y, 275, 47});
+            label(tr(L"条纹", L"Stripes"), 650, y + 23.5f, 180, 14.5f);
+            toggle(Stripes, 891, y + 23.5f, on);
+            if (on) {
+                choice(AutoStripe, 643, y + 46, 124.5f, tr(L"随毛色", L"Match fur"),
+                       cfg.tint().empty() ? cfg.baseFur() : cfg.rgb(), match);
+                choice(CustomStripe, 773.5f, y + 46, 124.5f, tr(L"自定义", L"Custom"),
+                       match ? -1 : int(wcstol(mode.c_str() + 1, nullptr, 16)), !match);
+            }
+            y += height + 12;
+        }
+        return y;
+    }
+    void petsPage() {
+        std::vector<int> choices;
+        for (int i = 0; i < int(std::size(animals)); ++i)
+            if (familyOf(i) == family)
+                choices.push_back(i);
+        int count = int(choices.size());
+        // Keep the selected animal in view after collapsing a long list.
+        if (!expanded && count > 3) {
+            choices.resize(3);
+            if (family == familyOf(cfg.pet) && choices[0] != cfg.pet && choices[1] != cfg.pet)
+                choices[2] = cfg.pet;
+        }
+        int n = 0;
+        for (int i : choices) {
+            float x = 671.5f + 98.8f * (n % 3), y = 247.f + 99 * (n / 3);
+            hit(Pet + i, {x - 45, y - 34, 90, 98});
+            auto it = springs.find(Pet + i);
+            if (!snapshot && !reduced && it != springs.end() &&
+                (it->second.x != (i == cfg.pet ? 1. : 0.) || it->second.v))
+                lifting.push_back({i, x, y});
+            else
+                petCell({i, x, y});
+            ++n;
+        }
+        float y = 313.f + 99 * ((n - 1) / 3);
+        if (count > 3) {
+            wstring text = expanded ? tr(L"收起", L"Show less")
+                                    : tr(L"查看全部 ", L"Show all ") + std::to_wstring(count) + tr(L" 只", L"");
+            RectF bounds{712, y, 117, 25};
+            box(bounds, 12.5f, hover == ExpandPets ? 0xdfdfdd : gray);
+            label(text, 716, y + 12.5f, 83, 12, true, black, true);
+            float tip = expanded ? -1.7f : 1.7f;
+            line(804, y + 12 - tip, 808, y + 12 + tip, 1.5f);
+            line(808, y + 12 + tip, 812, y + 12 - tip, 1.5f);
+            hit(ExpandPets, bounds);
+            y += 27;
+        }
+        y = coatOptions(y + 12) + 15;
+        label(tr(L"大小", L"Size"), 633, y, 180, 15, true);
+        picture(cfg.pet, 3, 649, y + 34, .28f);
+        picture(cfg.pet, 3, 882, y + 39, .55f);
+        hit(PetSize, {sizeTrack.left, y + 19, sizeTrack.width, 40});
+        if (collecting)
+            collecting->controls.push_back({PetSize, 670, y + offsetY, clipTop, false, false});
+        else
+            track(PetSize, y);
+        y += 78;
+        box({633, y, 275, 69}, 20, gray);
+        row(Shading, y, 69, tr(L"光影", L"Shading"), tr(L"柔和的高光和阴影", L"Soft light and shadow"),
+            cfg.shading);
+        box({633, y + 81, 275, 85}, 20, gray);
+        slider(Opacity, y + 106, tr(L"不透明度", L"Opacity"));
+        box({633, y + 178, 275, 59}, 20, gray);
+        label(tr(L"拖入 .catcursor 文件", L"Drop a .catcursor file here"), 649, y + 208, 169, 13.6f);
+        pill(Import, {823, y + 189, 73, 36}, tr(L"添加文件", L"Add file"), 13);
+        pill(Export, {633, y + 249, 275, 43}, tr(L"导出宠物文件", L"Export pet file"), 14, gray);
+        maxScroll = y + 292 + 24 - 619;
     }
     void statesPage() {
         for (int i = 0; i < 16; i++) {
@@ -604,8 +669,11 @@ struct SettingsView : Controls {
         scrollTarget = std::min(scrollTarget, maxScroll);
         offsetY = clipTop = 0;
         g->Restore(state);
-        if (maxScroll > 0 && std::abs(scrollPos - scrollTarget) > .1f)
-            box({920, 225 + scrollPos / maxScroll * 288, 3, 72}, 2, 0xbcbcbc);
+        if (maxScroll > 0 && (id == Pets || std::abs(scrollPos - scrollTarget) > .1f)) {
+            const float length = 370 * 370 / (370 + maxScroll);
+            const float y = 221 + std::clamp(scrollPos / maxScroll, 0.f, 1.f) * (370 - length);
+            box({920, y, 3, length}, 1.5f, 0xcacac8);
+        }
     }
     void layout(int w, int h) {
         transitionTop = 0;
@@ -665,6 +733,19 @@ struct SettingsView : Controls {
     RECT render(double time, PointF mouse) {
         dt = lastTick ? std::clamp(time - lastTick, .0001, .05) : .016;
         lastTick = time;
+        if (playing == 6) {
+            const double elapsed = time - started;
+            if (elapsed <= .18)
+                restPointer = mouse;
+            else if (elapsed < clips[6].duration - .14 &&
+                     (restPointer.X != mouse.X || restPointer.Y != mouse.Y)) {
+                playing = 7;
+                started = time;
+                wakingFromSleep = true;
+                card.valid = false;
+                dirty = true;
+            }
+        }
         if (playing >= 0 && time - started >= clips[playing].duration) {
             playing = -1;
             card.valid = false;
@@ -686,7 +767,9 @@ struct SettingsView : Controls {
         if (playing >= 0) {
             double total = clips[clip].duration, elapsed = time - started;
             phase = std::clamp(elapsed / total, 0., 1.);
-            double w = std::clamp(std::min(elapsed, total - elapsed) / std::min(.14, total * .18), 0., 1.);
+            // A wake following Rest already starts on the correct pose.
+            double entry = wakingFromSleep && clip == 7 ? total : elapsed;
+            double w = std::clamp(std::min(entry, total - elapsed) / std::min(.14, total * .18), 0., 1.);
             weight = w * w * (3 - 2 * w);
         }
         const int face = animals[cfg.pet].avatarY;
@@ -699,7 +782,7 @@ struct SettingsView : Controls {
                   clip,
                   ratio,
                   cfg.shading,
-                  cfg.tint(),
+                  cfg.style(cfg.pet),
                   phase,
                   progress,
                   weight,
@@ -715,12 +798,15 @@ struct SettingsView : Controls {
         if (preview.active()) {
             latest = preview.request(shot);
             sprite = latest.sprite.get();
-            if (!sprite || latest.shot.pet != shot.pet || latest.shot.color != shot.color ||
+            if (!sprite || latest.shot.pet != shot.pet ||
                 latest.shot.shaded != shot.shaded || latest.shot.ratio != shot.ratio ||
                 (frozen && latest.shot.clip != shot.clip)) {
                 dirty = true;
                 sprite = nullptr;
             } else {
+                // Leave the old tint on screen until its replacement is ready.
+                if (latest.shot.color != shot.color)
+                    dirty = true;
                 shot = latest.shot;
                 presented = latest.serial;
             }

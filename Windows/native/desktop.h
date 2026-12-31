@@ -379,7 +379,7 @@ struct Desktop {
                       c.shading,
                       busy,
                       reduced,
-                      c.tint(),
+                      c.style(c.pet),
                       command,
                       {}};
         job->points.swap(samples);

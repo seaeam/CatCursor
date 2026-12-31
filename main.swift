@@ -274,7 +274,10 @@ final class App: NSObject, NSApplicationDelegate {
     case "系统指针和红点": defaults.set(Pointer.both.rawValue, forKey: "pointer")
     default: break
     }
-    if defaults.double(forKey: "scale") == 0.78 { defaults.set(Pet.mediumScale, forKey: "scale") }
+    if !defaults.bool(forKey: "continuousScale") {
+      if defaults.double(forKey: "scale") == 0.78 { defaults.set(Pet.mediumScale, forKey: "scale") }
+      defaults.set(true, forKey: "continuousScale")
+    }
     defaults.register(defaults: [
       "coat": "black", "scale": Pet.mediumScale, "sounds": true, "opacity": 1.0,
       "showIcon": true, "soundVolume": 0.6, "shading": true, "checkUpdates": true,
@@ -287,6 +290,9 @@ final class App: NSObject, NSApplicationDelegate {
     // pressure on the paws and yarn. Discard these synthetic samples entirely.
     let initialCoat = pet.key, initialScale = defaults.double(forKey: "scale")
     poseQueue.async { [motion] in motion.prepare(coat: initialCoat, scale: initialScale) }
+    // Load AppKit's colour pickers in parallel with the initial rig, before
+    // taking over the cursor. No window is ordered on screen here.
+    if !testing { preferences.prepareColorPanel() }
     let menuIcon =
       (Bundle.main.url(forResource: "MenuBarIcon", withExtension: "png").flatMap(
         NSImage.init(contentsOf:))
@@ -540,18 +546,25 @@ final class App: NSObject, NSApplicationDelegate {
     panel.alphaValue = opacity * (1 - presence.progress)
   }
 
+  func updateCoat() {
+    let coat = pet.key, shading = defaults.bool(forKey: "shading"), color = preferences.style(pet)
+    generation += 1
+    poseQueue.async { [motion] in motion.configure(coat: coat, shading: shading, color: color) }
+    if let marker = dot.contentView as? CursorDot {
+      marker.tint = NSColor(hex: customColor.isEmpty ? pet.ink : customColor)
+      marker.needsDisplay = true
+    }
+  }
+
   func apply() {
     if !testing { shortcut.register(defaults.integer(forKey: "hotkey")) }
     sounds.gain = defaults.float(forKey: "soundVolume")
-    let coat = pet.key, shading = defaults.bool(forKey: "shading"), color = customColor
-    generation += 1
-    poseQueue.async { [motion] in motion.configure(coat: coat, shading: shading, color: color) }
+    updateCoat()
     let paw = pointer == .paw
     let side: CGFloat = paw ? 32 : CursorDot.diameter
     dot.setContentSize(NSSize(width: side, height: side))
     if let marker = dot.contentView as? CursorDot {
       marker.paw = paw
-      marker.tint = NSColor(hex: customColor.isEmpty ? pet.ink : customColor)
       marker.needsDisplay = true
     }
     let inFront = defaults.bool(forKey: "inFront")
@@ -609,8 +622,12 @@ final class App: NSObject, NSApplicationDelegate {
   @objc func quit() { NSApp.terminate(nil) }
 
   func event(_ e: NSEvent) {
+    if e.type == .mouseMoved, settings?.isVisible == true, preferences.playing?.name == "sleep",
+      e.deltaX != 0 || e.deltaY != 0 {
+      preferences.wakePreview(at: Date())
+    }
     if e.type == .leftMouseDown {
-      interactingWithSettings = settings != nil && e.window === settings
+      interactingWithSettings = settings != nil && (e.window === settings || e.window is NSColorPanel)
     } else if e.type == .leftMouseUp {
       interactingWithSettings = false
     }

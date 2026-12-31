@@ -75,19 +75,28 @@ inline double nextFrame(double target, double time, double interval) {
     return target + interval > time ? target + interval : time + interval;
 }
 
+struct SliderRange {
+    int minimum, maximum;
+    float left, width;
+    static constexpr float radius = 12;
+    float center(int value) const {
+        return left + radius + (width - 2 * radius) * (value - minimum) / (maximum - minimum);
+    }
+};
+constexpr SliderRange volumeTrack{0, 100, 649, 243}, opacityTrack{10, 100, 649, 243},
+                      sizeTrack{55, 116, 670, 181};
+
 struct SliderDrag {
     float grip = 0;
-    static constexpr float radius = 12, start = 649 + radius, travel = 243 - 2 * radius;
-    static float center(int value, int minimum) {
-        return start + travel * (value - minimum) / (100 - minimum);
+    SliderRange range = volumeTrack;
+    void begin(float x, int value, SliderRange track) {
+        range = track;
+        float delta = x - range.center(value);
+        grip = std::abs(delta) <= range.radius ? delta : 0;
     }
-    void begin(float x, int value, int minimum) {
-        float delta = x - center(value, minimum);
-        grip = std::abs(delta) <= radius ? delta : 0;
-    }
-    int valueAt(float x, int minimum) const {
-        float t = std::clamp((x - grip - start) / travel, 0.f, 1.f);
-        return minimum + int(std::round(t * (100 - minimum)));
+    int valueAt(float x) const {
+        float t = (x - grip - range.left - range.radius) / (range.width - 2 * range.radius);
+        return range.minimum + int(std::round(std::clamp(t, 0.f, 1.f) * (range.maximum - range.minimum)));
     }
 };
 

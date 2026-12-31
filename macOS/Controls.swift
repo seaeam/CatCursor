@@ -129,9 +129,6 @@ struct PetSlider: View {
   let title: String
   @Binding var value: Double
   var minimum = 0.0
-  @State private var dragging = false
-  @Environment(\.accessibilityReduceMotion) private var reduced
-
   var body: some View {
     let percentage = "\(Int((value * 100).rounded()))%"
     VStack(spacing: 4) {
@@ -140,28 +137,7 @@ struct PetSlider: View {
         Spacer()
         Text(percentage).monospacedDigit().foregroundStyle(Palette.muted)
       }
-      GeometryReader { proxy in
-        let travel = max(1, proxy.size.width - 24)
-        let offset = travel * (value - minimum) / (1 - minimum)
-        ZStack(alignment: .leading) {
-          Capsule().fill(Palette.line).frame(height: 6)
-          Capsule().fill(Palette.gold).frame(width: offset + 12, height: 6)
-          Circle().fill(.black).padding(4).background(Palette.paper, in: Circle())
-            .frame(width: 24, height: 24)
-            .shadow(
-              color: .black.opacity(dragging ? 0.2 : 0.08), radius: dragging ? 4 : 1,
-              y: dragging ? 3 : 1
-            )
-            .scaleEffect(!reduced && dragging ? 1.18 : 1)
-            .animation(reduced ? nil : PetMotion.press, value: dragging)
-            .offset(x: offset)
-        }
-        .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
-        .contentShape(Rectangle())
-        .overlay {
-          SliderTracking(value: $value, dragging: $dragging, minimum: minimum)
-        }
-      }.frame(height: 30)
+      SliderTrack(value: $value, minimum: minimum)
     }
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(title).accessibilityValue(percentage)
@@ -171,12 +147,47 @@ struct PetSlider: View {
   }
 }
 
+struct SliderTrack: View {
+  @Binding var value: Double
+  var minimum: Double
+  var maximum = 1.0
+  var filled = true
+  @State private var dragging = false
+  @Environment(\.accessibilityReduceMotion) private var reduced
+
+  var body: some View {
+    GeometryReader { proxy in
+      let travel = max(1, proxy.size.width - 24)
+      let offset = travel * (value - minimum) / (maximum - minimum)
+      ZStack(alignment: .leading) {
+        Capsule().fill(Palette.line).frame(height: 6)
+        if filled { Capsule().fill(Palette.gold).frame(width: offset + 12, height: 6) }
+        Circle().fill(.black).padding(4).background(Palette.paper, in: Circle())
+          .frame(width: 24, height: 24)
+          .shadow(
+            color: .black.opacity(dragging ? 0.2 : 0.08), radius: dragging ? 4 : 1,
+            y: dragging ? 3 : 1
+          )
+          .scaleEffect(!reduced && dragging ? 1.18 : 1)
+          .animation(reduced ? nil : PetMotion.press, value: dragging)
+          .offset(x: offset)
+      }
+      .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
+      .contentShape(Rectangle())
+      .overlay {
+        SliderTracking(value: $value, dragging: $dragging, minimum: minimum, maximum: maximum)
+      }
+    }.frame(height: 30)
+  }
+}
+
 // Own the complete AppKit drag sequence, even when the pointer exits
 // the scroll view. Convert from window coordinates after any window zoom.
 struct SliderTracking: NSViewRepresentable {
   @Binding var value: Double
   @Binding var dragging: Bool
   let minimum: Double
+  let maximum: Double
 
   final class Track: NSView {
     var slider: SliderTracking?
@@ -185,7 +196,9 @@ struct SliderTracking: NSViewRepresentable {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
       guard let slider else { return }
-      let thumb = 12 + (bounds.width - 24) * (slider.value - slider.minimum) / (1 - slider.minimum)
+      let thumb =
+        12 + (bounds.width - 24) * (slider.value - slider.minimum)
+        / (slider.maximum - slider.minimum)
       let delta = convert(event.locationInWindow, from: nil).x - thumb
       gripOffset = abs(delta) <= 12 ? delta : 0
       slider.dragging = true
@@ -195,7 +208,8 @@ struct SliderTracking: NSViewRepresentable {
       guard let slider else { return }
       let x = convert(event.locationInWindow, from: nil).x - gripOffset
       let fraction = min(1, max(0, (x - 12) / max(1, bounds.width - 24)))
-      let next = ((slider.minimum + fraction * (1 - slider.minimum)) * 100).rounded() / 100
+      let next =
+        ((slider.minimum + fraction * (slider.maximum - slider.minimum)) * 100).rounded() / 100
       if next != slider.value { slider.value = next }
     }
     override func mouseUp(with event: NSEvent) {
