@@ -1,5 +1,25 @@
 # 更新日志
 
+## [1.1.4] - 2026-12-31 · 睡醒伸个懒腰，毛色和条纹随你搭
+
+宠物睡着后，轻轻挪一下鼠标，看看黑猫伸前爪、橘猫打哈欠、兔子竖耳朵。macOS 和 Windows 同步更新。
+
+- **睡醒再出发。** 36 只宠物各有起身的节奏。快速移开鼠标时，宠物会加快起身，站稳后再追过来。在设置里点「休息」，等它睡着后移动鼠标也能看到。
+- **抖耳、摆尾和转圈。** 恢复了站立和坐下时的抖耳动作，调整了走跑、转身和停步时的尾巴摆动。转晕后从最后一步到侧身倒下的衔接也更连贯。
+- **给宠物换个造型。** 点右上角头像，直接选色卡或自定义毛色。猫咪的条纹可以单独开关、随毛色变化或另选颜色。拖动大小滑杆可以连续调整宠物尺寸。
+- **选色更流畅。** 优化了选色器的打开和关闭，连续换色时减少重复绘制，缩略图会保留到新颜色画好。
+
+### 下载与升级
+
+已安装的用户可以在「设置 → 通用」点「检查更新」，再点「立即更新」。手动替换前请先退出旧版。
+
+| 系统 | 选择机型下载 |
+| --- | --- |
+| macOS 14 或更新版本 | [Apple 芯片](https://github.com/seaeam/CatCursor/releases/download/v1.1.4/CatCursor-macOS-Apple-Silicon-arm64.dmg) · [Intel 芯片](https://github.com/seaeam/CatCursor/releases/download/v1.1.4/CatCursor-macOS-Intel-x86_64.dmg) |
+| Windows 10 版本 2004 起、Windows 11 | [Intel / AMD 64 位](https://github.com/seaeam/CatCursor/releases/download/v1.1.4/CatCursor-Windows-x64.exe) · [Windows 10 32 位](https://github.com/seaeam/CatCursor/releases/download/v1.1.4/CatCursor-Windows-x86.exe) · [Windows 11 ARM64](https://github.com/seaeam/CatCursor/releases/download/v1.1.4/CatCursor-Windows-arm64.exe) |
+
+Mac 打开 DMG，把「猫猫光标」拖入「应用程序」。Windows 保存 EXE 后双击运行。macOS 版使用本地签名，未经 Apple 公证，Windows 版未签名。可用 [SHA256SUMS](https://github.com/seaeam/CatCursor/releases/download/v1.1.4/SHA256SUMS) 核对安装包。
+
 ## [1.1.3] - 2026-12-31 · 恢复停步归位和转圈时的脚步
 
 这次小更新修复了 1.1.2 中的两处动作问题，macOS 和 Windows 同步生效。
