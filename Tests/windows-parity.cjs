@@ -59,7 +59,12 @@ test('all pets and actions emit identical drawing commands at equal sampling den
     const clips = Object.keys(mac.CatClips.clips);
     assert.equal(clips.length, 16);
     for (const pet of pets) for (const clip of clips) {
-        for (const [phase,lit,color,ratio] of [[.24,false,'',2],[.73,true,'',3],[.48,true,'#A36341',2]]) {
+        const samples=[[.24,false,'',2],[.73,true,'',3],[.48,true,'#A36341',2]];
+        if (clip==='spinFall') {
+            // Last step, shoulder contact, roll-through and first push up.
+            for (const t of [.435,.57,.59,.875]) samples.push([t,true,'',2]);
+        }
+        for (const [phase,lit,color,ratio] of samples) {
             const args = [pet, clip, phase, .2, lit, color];
             const eyes = [-.32,.54,-.25,.38,true];
             same(mac.samplePet(...args,ratio,.91,-Math.PI/4,false,...eyes),
@@ -92,6 +97,24 @@ test('desktop input, switches of monitor density, loading and yarn match', () =>
             same(mac.updatePet(...args,0,0,ratio,busy),win.dispatch(1,...args,ratio,busy),pet+' desktop '+i);
             same(mac.ballFrame(),win.dispatch(2),pet+' ball '+i);
         }
+    }
+});
+
+test('sleep, fast wake and first chase frames match the Windows payload',()=>{
+    const state=vm.runInContext('() => displayed.state',mac);
+    for (const pet of ['black','pug','duck','spider','panda','tiger']) {
+        mac.reset(); configure(pet,false,''); win.dispatch(0,pet,false,'');
+        let waking=0, chased=false;
+        for(let i=-50;i<48;i++) {
+            const dt=i<0 ? .1 : 1/30, x=i<0 ? 400 : 870;
+            const args=[5000+i*dt*1000,dt,x,400,1440,900,pet,.95,''];
+            const a=mac.updatePet(...args,0,0,1,false);
+            same(a,win.dispatch(1,...args,1,false),pet+' wake frame '+i);
+            if(i===-1) assert.equal(a[3],1);
+            if(i>=0 && state()==='wake') waking++;
+            if(i>=0 && state()==='run') chased=true;
+        }
+        assert.ok(waking>=18 && chased,pet);
     }
 });
 

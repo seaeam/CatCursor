@@ -80,6 +80,7 @@ function smallMoves({pet,gait,settle,strike,pivot,hop,call,look,lean,bow,paw,pai
             p.pelvis.y+=2*swell(t);
             p.earR.splay+=.42*bump(t,.69,.11);
         },
+        wakeSeconds:.81,
         wake:settle(.67,.37,.26,(p,t)=>{
             const wash=win(t,.285,.74,.14);
             pair(p,wash,10,25+5*sin(5*t),22,.84);
@@ -209,6 +210,7 @@ function smallMoves({pet,gait,settle,strike,pivot,hop,call,look,lean,bow,paw,pai
             p.tail.phase=4*TAU*t;
             p.legBR.z-=4*bump(t,.46,.12);
         },
+        wakeSeconds:.74,
         wake:settle(.42,.51,.325,(p,t)=>{
             p.earR.pitch-=1.12*bump(t,.187,.147);
             p.earL.pitch-=.83*bump(t,.29,.142);
@@ -351,6 +353,7 @@ function smallMoves({pet,gait,settle,strike,pivot,hop,call,look,lean,bow,paw,pai
             pair(p,1,12,8+1.6*cos(t*2),22,.86);
             p.mouth.open=.26*bump(t,.59,.162);
         },
+        wakeSeconds:.73,
         wake:settle(.59,.49,.49,(p,t)=>{
             const pop=bump(t,.59,.158);
             p.root.squash+=.11*pop-.14*bump(t,.361,.13);
@@ -489,6 +492,7 @@ function smallMoves({pet,gait,settle,strike,pivot,hop,call,look,lean,bow,paw,pai
             fan(p,.27*swell(t));
             p.tail.wave=.18+.09*swell(t);
         },
+        wakeSeconds:.84,
         wake:settle(.58,.4,.32,(p,t)=>{
             const swim=win(t,.162,.96,.19);
             fan(p,bump(t,.35,.21));
@@ -628,6 +632,7 @@ function smallMoves({pet,gait,settle,strike,pivot,hop,call,look,lean,bow,paw,pai
             p.legBR.x=-20;
             gulp(p,.42*swell(t));
         },
+        wakeSeconds:.68,
         wake:settle(.56,.48,.39,(p,t)=>{
             gulp(p,bump(t,.33,.165));
             p.eyes.open*=1-.92*bump(t,.55,.08);
@@ -765,6 +770,7 @@ function smallMoves({pet,gait,settle,strike,pivot,hop,call,look,lean,bow,paw,pai
             p.legFL.z+=13;
             p.legFR.x-=3;
         },
+        wakeSeconds:.78,
         wake:settle(.48,.428,.302,(p,t)=>{
             p.head.yaw+=.31*bump(t,.211,.133);
             p.head.pitch-=.27*bump(t,.39,.14);
@@ -898,6 +904,7 @@ function smallMoves({pet,gait,settle,strike,pivot,hop,call,look,lean,bow,paw,pai
             p.earL.pitch+=.37*bump(t,.68,.147);
             p.pelvis.y+=2*swell(t);
         },
+        wakeSeconds:.88,
         wake:settle(.68,.51,.32,(p,t)=>{
             const emerge=bump(t,.317,.19);
             p.earL.pitch-=.72*emerge;
@@ -1022,6 +1029,7 @@ function smallMoves({pet,gait,settle,strike,pivot,hop,call,look,lean,bow,paw,pai
             p.legFR.y+=11*bump(t,.536,.15);
             p.legFL.y+=8*bump(t,.662,.108);
         },
+        wakeSeconds:.68,
         wake:settle(.61,.519,.334,(p,t)=>{
             feel(p,-1,bump(t,.33,.174));
             feel(p,1,bump(t,.53,.184));

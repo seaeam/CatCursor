@@ -10,6 +10,7 @@ function registerPetMotion(rig, models) {
     const base = {};
     for (const name of lib.names) base[name] = lib.clips[name].pose;
     const baseStretch = lib.stretchAt;
+    const tails = registerTails(rig,base);
     const programs = {};
     const feet = ['legBL','legBR','legFL','legFR'];
 
@@ -18,15 +19,6 @@ function registerPetMotion(rig, models) {
     function pawReach(spec) {
         if (spec) return spec.leg || 0;
         return ['crab','spider','rabbit','hamster'].includes(rig.coat) ? 0 : 21;
-    }
-
-    // The follow controller measures lateral acceleration in the animal's
-    // frame. A negative response lets the tail lag a change of heading.
-    for (const [key,swish] of Object.entries({
-        cat:-1.24,dog:-1.04,pug:-.19,dachshund:-.98,golden:-1.22,fox:-1.29,panda:-1.31
-    })) {
-        const own=lib.own[key] || (lib.own[key]={});
-        own.swish=swish;
     }
 
     // Periodic beats with zero speed at both extremes. sin and cos take turns.
@@ -325,6 +317,10 @@ function registerPetMotion(rig, models) {
         return lib.animal===rig.animal ? programs[rig.coat] : null;
     }
 
+    // A moving pointer shortens the full wake clip, never the pose range.
+    // Keep the feet in place until the last stretch, yawn or shake finishes.
+    lib.wakeSeconds=()=>current()?.wakeSeconds;
+
     // The gesture is centred between the last two swings of the pointer.
     // It often stops a few pixels to one side. Cover that small distance
     // in the turning steps, so we don't restart a walk after landing.
@@ -340,119 +336,10 @@ function registerPetMotion(rig, models) {
         aim.z+=turn.offsetZ;
     };
 
-    // Each desktop controller owns its own history. The gallery samples
-    // arbitrary times and must never read or advance these springs.
-    lib.tailDynamics=()=>{
-        const program=current();
-        if (!program) return;
-        const coils=rig.coat==='pug' || rig.coat==='spitz';
-        const dynamic=program.tail || coils || rig.coat==='axolotl';
-        const length=rig.ANIMALS[rig.animal].dim.tailLen;
-        const rate=dynamic ? (models[rig.coat]?.gait?.plume ? 29 : 34)*Math.sqrt(45/length) : 0;
-        const keys=['lift','side','curlUp','curlSide'];
-        const velocity=new Float64Array(4);
-        const value=new Float64Array(4);
-        let side=0, heading, handoff=0;
-        return {
-            // The pause before circling the pointer is already idle.
-            // Settle towards the final upper-right stance, not the
-            // incoming heading. Keep that flank through the whole nap.
-            orient(p,yaw,state,still) {
-                if (state==='idle' || state==='sit' || state==='loading' ||
-                    state==='lieDown' || state==='sleep' || state==='wake' || state==='purr360') {
-                    if (!side) side=state==='idle' || yaw<=0 ? 1 : -1;
-                    if (side<0) reflect(p);
-                    return;
-                }
-                if (state==='roll') {
-                    // Wind around the same hip rather than crossing the
-                    // entire width of the back on the first somersault.
-                    if (!side) side=yaw>0 ? -1 : 1;
-                    if (dynamic && !coils && side>0) {
-                        p.tail.side=-p.tail.side;
-                        p.tail.curlSide=-p.tail.curlSide;
-                    }
-                    return;
-                }
-                side=0;
-                // The last strides of a run often include a fraction of a
-                // walk cycle. Release into rest instead of hoisting the
-                // tail into a walk and immediately dropping it again.
-                if (dynamic && (state==='walk' || state==='run') && still>.044) {
-                    const rest=anchors(program).idle.tail;
-                    const w=ss(.044,.258,still);
-                    const tail=p.tail;
-                    tail.lift=mix(tail.lift,rest.lift,w);
-                    tail.curlUp=mix(tail.curlUp,rest.curlUp,w);
-                    tail.side=mix(tail.side,rest.side,w);
-                    tail.curlSide=mix(tail.curlSide,rest.curlSide,w);
-                    tail.wave=mix(tail.wave,rest.wave,w);
-                }
-            },
-            follow(p,dt,state,reduced) {
-                if (!dynamic) return;
-                // A shake can start mid-swing. Ease out the running tail's
-                // residual motion during anticipation, before the first
-                // pivot. The scripted arc then owns the landing exactly.
-                const tail=p.tail;
-                if (reduced || state==='spinFall' || state==='roll' || state==='purr360') {
-                    const joy=state==='purr360';
-                    const duration=joy ? .39 : .15;
-                    handoff+=dt;
-                    if (reduced || handoff>=duration || heading===undefined) {
-                        heading=undefined;
-                        return;
-                    }
-                    // Sample from the actual take-off, never from the
-                    // previous blended frame. This keeps the timing the
-                    // same at 30 and 120 Hz and skips the neutral low tail.
-                    const coast=handoff*Math.exp(-rate*handoff);
-                    const lateral=ss(0,joy ? .28 : duration,handoff);
-                    for (let i=0;i<4;i++) {
-                        const key=keys[i];
-                        const w=joy && i===0 ? ss(.09,.33,handoff) :
-                            joy && i===2 ? ss(.13,.39,handoff) : lateral;
-                        tail[key]=mix(value[i]+velocity[i]*coast,tail[key],w);
-                    }
-                    return;
-                }
-                handoff=0;
-                if (heading===undefined) {
-                    for (let i=0;i<4;i++) value[i]=tail[keys[i]];
-                    velocity.fill(0);
-                } else {
-                    const turn=CatPose.wrap(p.root.yaw-heading);
-                    value[1]+=turn*(coils ? .12 : .46);
-                    // Exact critically damped response. A longer tip lags
-                    // the base slightly even at low display refresh rates.
-                    const decay=Math.exp(-rate*dt), tip=Math.exp(-rate*.78*dt);
-                    for (let i=0;i<4;i++) {
-                        const key=keys[i], w=i<2 ? rate : rate*.78, d=i<2 ? decay : tip;
-                        const delta=value[i]-tail[key], b=velocity[i]+w*delta;
-                        velocity[i]=(velocity[i]-w*b*dt)*d;
-                        value[i]=tail[key]+=(delta+b*dt)*d;
-                    }
-                }
-                heading=p.root.yaw;
-            }
-        };
-    };
-
     function shape(p,name,t) {
         const spec=models[rig.coat];
         if (!spec) return;
         const run=name==='run', moving=run || name==='walk';
-        if (spec.carriage && moving) {
-            const [walkLift,walkCurl,runLift,runCurl,swing]=spec.carriage;
-            const beat=run ? t : t*2;
-            const tail=p.tail;
-            tail.lift=(run ? runLift : walkLift)+(run ? .086 : .052)*cos(beat-.13);
-            tail.curlUp=(run ? runCurl : walkCurl)+.14*cos(beat-.3);
-            tail.side=swing*.42*sin(t-.1);
-            tail.curlSide=swing*.83*sin(t-.24);
-            tail.wave=swing*.42;
-            tail.phase=TAU*t;
-        }
         if (spec.motion) spec.motion(p,name,t,moving,run);
     }
 
@@ -464,9 +351,25 @@ function registerPetMotion(rig, models) {
         tail.curlUp=mix(tail.curlUp,angles[1],w);
     }
 
+    const otherJoints=new Set(['axolotl','frog','duck','penguin','crab','hermitCrab','spider']);
     function rest(program,name,t) {
         const sleeping=name==='sleep', busy=name==='loading';
         const p=base[busy ? 'sit' : name](0);
+        // The neutral body is a key for the individual gestures. The ears
+        // need the live clip, including the two quick flicks in standing idle.
+        // Other rigs use these joints for wings, gills, eyes or pincers.
+        if (!sleeping && !otherJoints.has(rig.coat)) {
+            const live=base[name](t);
+            p.earL=live.earL;
+            p.earR=live.earR;
+            if (name==='sit') {
+                // A pointer pause usually ends before the late seated twitch.
+                // Let the near ear prick up just after the haunches settle.
+                const listen=bump(t,.164,.037);
+                p.earL.pitch+=.18*listen;
+                p.earL.splay+=.32*listen;
+            }
+        }
         // The old seated thumbnail was always turned toward a camera on
         // the left. Start square and let the actual bearing turn the neck.
         if (name==='sit' || busy) {
@@ -529,7 +432,7 @@ function registerPetMotion(rig, models) {
         p.chest.reach=1;
         shape(p,'stretch',t);
         program.stretch(p,t,clamp(height/34));
-        return p;
+        return tails.apply(p,'stretch',t,0,height);
     }
 
     function voice(program,p,envelope,loud,seconds) {
@@ -571,20 +474,38 @@ function registerPetMotion(rig, models) {
             }
         }
     }
-    function reflect(p) {
-        for (const joint of [p.root,p.pelvis,p.chest,p.head]) {
-            joint.x=-joint.x;
-            joint.roll=-joint.roll;
+    // The shoulder brushes the ground at .57 and the body keeps rolling.
+    // Match the speed on both sides of this key, even for late landings.
+    // The pause belongs after the small rebound, when the back is down.
+    function fallClock(ground,recover) {
+        const key=(at,phase)=>[at,{clock:{phase}}];
+        return lib.tools.seq([key(0,0),key(.34,.34),key(.4,.4),
+            key(ground,.57),key(.65,.65),key(recover,.82),key(.925,.885),key(1,1)]);
+    }
+
+    // Choose the falling shoulder while the pet is still turning. Mirroring
+    // a fully extended stumble made the head and tail cross the whole body
+    // and immediately reverse. Finish the original last diagonal first.
+    function oppositeFall(p,t) {
+        const lean=1-2*ss(.33,.4,t);
+        for (const joint of [p.pelvis,p.chest,p.head]) {
+            joint.x*=lean;
+            joint.roll*=lean;
         }
-        p.head.yaw=-p.head.yaw;
-        p.root.yaw=-p.root.yaw;
-        p.tail.side=-p.tail.side;
-        p.tail.curlSide=-p.tail.curlSide;
-        p.eyes.lookX=-p.eyes.lookX;
-        [p.earL,p.earR]=[p.earR,p.earL];
-        [p.legFL,p.legFR]=[p.legFR,p.legFL];
-        [p.legBL,p.legBR]=[p.legBR,p.legBL];
-        for (const id of feet) p[id].x=-p[id].x;
+        p.head.yaw*=lean;
+        p.root.roll*=lean;
+        if (t>.4) p.root.yaw=6*TAU-p.root.yaw;
+        if (t<=.4) return;
+        const w=ss(.4,.464,t);
+        for (const [l,r] of [['legFL','legFR'],['legBL','legBR'],['earL','earR']]) {
+            const a=p[l], b=p[r];
+            for (const k in a) {
+                const sign=k==='x' ? -1 : 1;
+                const v=a[k];
+                a[k]=mix(v,sign*b[k],w);
+                b[k]=mix(b[k],sign*v,w);
+            }
+        }
     }
 
     // Landing keys are signed roll in degrees, time of first ground contact,
@@ -597,22 +518,12 @@ function registerPetMotion(rig, models) {
         const spin=win(t,.04,.49,.1), landed=win(t,ground-.012,recover+.067,.069);
         // The original clip derives each diagonal step from the accumulated
         // angle of the three turns. Retiming starts after the last footfall.
-        const phase=t<.47 ? t :
-            t<ground ? mix(.47,.57,(t-.47)/(ground-.47)) :
-            t<.65 ? mix(.57,.65,(t-ground)/(.65-ground)) :
-            t<recover ? mix(.65,.82,(t-.65)/(recover-.65)) :
-            mix(.82,.885,clamp((t-recover)/(.921-recover)));
+        program.clock ??= fallClock(ground,recover);
+        const phase=t<=.4 ? t : program.clock(t).clock.phase;
         let p=base.spinFall(phase,yaw);
         shape(p,'spinFall',phase);
         if (t<.05) p=CatPose.lerp(keys.idle,p,ss(0,.05,t));
-        if (side<0 && t>.43) {
-            // Mirror just the stumble, keeping the three completed turns.
-            const from=t<.47 && clone(p);
-            p.root.yaw-=3*TAU;
-            reflect(p);
-            p.root.yaw+=3*TAU;
-            if (from) p=CatPose.lerp(from,p,ss(.43,.47,t));
-        }
+        if (side<0 && t>.33) oppositeFall(p,phase);
         p.root.yaw+=side*(35-bearing)*CatPose.DEG*landed;
         p.root.roll+=(angle-side*150)*CatPose.DEG*landed;
         if (t>.873) p=CatPose.lerp(p,keys.idle,ss(.873,.998,t));
@@ -633,17 +544,6 @@ function registerPetMotion(rig, models) {
             if (rig.coat==='dog') ears(p,-.6*folded,-.5*folded);
             if (rig.coat==='golden') ears(p,-.6*folded,-.6*folded);
             if (rig.coat==='dachshund') ears(p,-.3*folded,-.36*folded);
-        }
-        if (t>.433 && pads && rig.coat!=='pug') {
-            // Pre-position the brush before the hips tip over. Transform
-            // the floor direction back into the rolling animal's frame.
-            const trail=win(t,.433,.996,.132);
-            const c=Math.cos(p.root.roll), s=Math.sin(p.root.roll);
-            const tail=p.tail;
-            tail.side=mix(tail.side,Math.atan2(side*.69*c-.24*s,.68),trail);
-            tail.lift=mix(tail.lift,Math.asin(-side*.69*s-.24*c),trail);
-            tail.curlSide=mix(tail.curlSide,-side*(spec?.gait?.plume ? .88 : .52),trail);
-            tail.curlUp*=1-trail*.67;
         }
         return p;
     }
@@ -692,7 +592,7 @@ function registerPetMotion(rig, models) {
             // Wind around a flank, so the exit never interpolates a long
             // tail through straight down and flips its floor projection.
             // DIM still belongs to the previous pet before the first solve.
-            if (rig.ANIMALS[rig.animal].dim.tailLen>20 && rig.coat!=='pug') {
+            if (rig.coat==='otter' || rig.coat==='axolotl') {
                 p.tail.lift=.1;
                 p.tail.curlUp=0;
                 p.tail.side=-1.31;
@@ -709,7 +609,10 @@ function registerPetMotion(rig, models) {
         const clip=lib.clips[name];
         clip.pose=(t,yaw=-Math.PI/4)=>{
             const program=current();
-            return program ? sample(program,name,t,yaw) : base[name](t,yaw);
+            if (!program) return base[name](t,yaw);
+            const p=sample(program,name,t,yaw);
+            if (name==='stretch') return p;
+            return tails.apply(p,name,t,yaw);
         };
         if (name==='walk' || name==='run') {
             const distance=clip.strideLength;
@@ -728,6 +631,8 @@ function registerPetMotion(rig, models) {
     };
     lib.scream=(p,e,loud,seconds)=>{
         const program=current();
-        return program ? voice(program,p,e,loud,seconds) : baseVoice(p,e,loud,seconds);
+        if (!program || tails.reading) return baseVoice(p,e,loud,seconds);
+        tails.apply(p,'meow',0,0,0,[e,loud,seconds]);
+        return voice(program,p,e,loud,seconds);
     };
 }

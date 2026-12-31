@@ -1,6 +1,6 @@
 'use strict';
 
-function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,paw,pair,ears,lift,wag,flag,
+function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,paw,pair,ears,lift,flag,
     sin,cos,swell,win,bump,ss}) {
     // The base of a wag travels through the hips, then out to the tip.
     // A planted paw stays planted even at the widest part of the swing.
@@ -9,7 +9,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
         p.pelvis.x+=hip;
         p.pelvis.roll-=.039*hip;
         p.chest.x-=.45*hip;
-        wag(p,t-.068,.16*amount*weight,.135);
     }
     function pant(p,t,w) {
         const puff=swell(t);
@@ -23,7 +22,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
         p.head.pitch-=.19*w;
         p.legFL.z+=11*w;
         p.legFR.z+=9*w;
-        p.tail.lift+=.33*w;
     }
     function sniff(p,w,turn) {
         bow(p,11*w,6*w);
@@ -35,7 +33,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
     // invitation for an actual click and the happy turn.
     pet('dog',{
         breath:[1.13,.48,.038],
-        tail:{rest:[-.416,.68,.538,.324],seat:[1.34,-.61],focus:[.49,.49],call:[.56,.72]},
         idle(p,t) {
             const ask=bump(t,.297,.215);
             play(p,.181*ask);
@@ -56,7 +53,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             const leap=bump(t,.755,.195);
             lift(p,5*leap);
             bow(p,-3*leap,3*leap);
-            p.tail.lift-=.33;
             wiggle(p,t,2.2);
             p.earL.splay+=.34*sin(t-.11);
             p.earR.splay+=.39*sin(t-.16);
@@ -69,7 +65,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             const give=bump(t,.617,.221);
             paw(p,-1,give,12,13,28,.43);
             lean(p,2*give,-.11*give);
-            wag(p,2*t,.082);
         },
         loading(p,t) {
             const cock=win(t,.045,.45,.12)-win(t,.5,.97,.15);
@@ -84,16 +79,15 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.legFL.z+=4.2*reach;
             p.legFR.z+=5.4*bump(t,.608,.242);
             sniff(p,.21*reach,.14);
-            p.tail.curlSide+=.21*bump(t,.638,.272);
         }),
         sleep(p,t) {
             p.head.yaw=.1;
             p.head.roll=-.13;
             pair(p,1,11,0,31,.12);
             p.legFL.z+=4*bump(t,.44,.14);
-            p.tail.curlSide+=.53*win(t,.41,.86,.14)*sin(t*5);
             p.earR.splay+=.3*bump(t,.48,.11);
         },
+        wakeSeconds:.76,
         wake:settle(.33,.49,.24,(p,t)=>{
             const stretch=bump(t,.56,.239);
             play(p,stretch);
@@ -115,8 +109,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.mouth.open=.74*win(t,.27,.945,.16);
             p.earL.splay+=.41*hit;
             p.earR.splay+=.48*bump(t,.55,.21);
-            p.tail.side+=.61*(up-back);
-            p.tail.lift+=.54*invite;
         }),
         landing:[146,.57,.765,41],
         spinFall(p,t,spin,flat,rise) {
@@ -126,12 +118,10 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.legBR.z-=6*flat;
             p.mouth.open=.86*flat;
             p.head.roll+=.28*rise;
-            p.tail.side+=.55*rise;
         },
         purr360(p,t,joy) {
             const steps=pivot(p,t,5,12,.15,.85);
             play(p,bump(t,.108,.107));
-            flag(p,t,.51+.095*cos(7*t),.47+.17*sin(7*t-.15),.31,.29);
             wiggle(p,7*t,3.14,joy);
             pant(p,7*t,joy);
             ears(p,.21*joy,.48*joy*swell(steps));
@@ -156,7 +146,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.root.pitch-=.29*sin(t);
             p.earL.pitch-=.47*swell(t-.16);
             p.earR.pitch-=.54*swell(t-.25);
-            p.tail.curlSide+=.69*sin(t);
             p.mouth.open=.51*over;
         }
     });
@@ -170,25 +159,14 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
         p.head.pitch-=.29*w;
         p.mouth.open=Math.max(p.mouth.open,.77*w);
         p.eyes.open*=1-.64*w;
-        p.tail.side+=.28*w;
         p.earL.pitch+=.4*w;
         p.earR.pitch+=.4*w;
-    }
-    // The root descends to the floor as the hindquarters sit. Open the
-    // little ring just enough to curl alongside the hip, not inside it.
-    function seatedCurl(p,t) {
-        p.tail.ground=1;
-        p.tail.lift=-.24;
-        p.tail.side=.51+.065*sin(t);
-        p.tail.curlUp=3.43+.062*sin(t-.12);
-        p.tail.curlSide=.58;
     }
     pet('pug',{
         breath:[1.69,.57,.052],
         idle(p,t) {
             const breath=bump(t,.22,.133)+.45*bump(t,.357,.109);
             huff(p,.282*breath);
-            p.tail.side+=.115*sin(t);
             p.head.roll-=.082*bump(t,.576,.216);
         },
         walk:gait(31,.71,[.07,.57,.18,.68],7,6,(p,t)=>{
@@ -196,7 +174,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.pelvis.x+=2.4*pass;
             p.chest.x+=2*pass;
             p.head.roll-=.14*pass;
-            p.tail.lift+=.31*swell(2*t-.25);
         }),
         run:gait(62,.39,[.03,.45,.54,.01],8,7,(p,t)=>{
             const weight=swell(t*2-.16);
@@ -206,12 +183,10 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.head.roll=.16*sin(t);
             p.pelvis.z=-16;
             p.chest.z=13;
-            p.tail.lift+=.33*weight;
             pant(p,2*t,.91);
         }),
         sit(p,t) {
             const turn=bump(t,.292,.197)-.56*bump(t,.716,.232);
-            seatedCurl(p,t);
             lean(p,-1.65*turn,.152*turn);
             p.legFL.x=12;
             p.legFR.x=-12;
@@ -221,7 +196,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
         },
         loading(p,t) {
             const test=bump(t,.24,.14)+bump(t,.68,.14);
-            seatedCurl(p,t);
             huff(p,test);
             p.head.yaw-=.52*win(t,.32,.72,.13);
             p.legFR.y+=7*bump(t,.43,.091);
@@ -232,7 +206,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.legFL.x+=2*sink;
             p.legFR.x-=2*sink;
             p.head.pitch+=.113*bump(t,.76,.187);
-            p.tail.lift+=.21*sink;
         }),
         sleep(p,t) {
             p.head.yaw=-.05;
@@ -241,9 +214,9 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.head.y+=2.7*swell(t);
             p.chest.y+=2*swell(t);
             p.mouth.open=.37*swell(2*t);
-            p.tail.lift+=.37*bump(t,.57,.16);
             pair(p,1,15,0,24,.31);
         },
+        wakeSeconds:.86,
         wake:settle(.75,.46,.37,(p,t)=>{
             const sniff=bump(t,.39,.14)+bump(t,.62,.128);
             huff(p,sniff);
@@ -255,7 +228,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.pelvis.y-=4*up;
             bow(p,6*hit,3*up);
             p.root.squash-=.13*hit;
-            p.tail.lift+=.46*hit;
             huff(p,.84*back);
         },.19),
         landing:[-155,.559,.812,26],
@@ -264,7 +236,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.root.roll-=.12*flat;
             p.legBL.x-=6*flat;
             p.legBR.x+=6*flat;
-            p.tail.lift+=.47*flat;
             huff(p,rise);
         },
         purr360(p,t,joy) {
@@ -273,7 +244,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.pelvis.x+=4*rock;
             lean(p,3*rock,-.21*rock);
             // Rock the whole ring, leaving the curled tip on the rump.
-            flag(p,t,.17+.14*swell(n*2),4.18+.26*cos(n),-.21+.49*rock,.45*sin(n-.15));
             pant(p,6*t,joy);
             huff(p,bump(t,.87,.122));
         },
@@ -281,7 +251,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.pelvis.y-=6;
             p.chest.y+=5;
             p.head.roll-=.27*sin(t);
-            p.tail.side+=.45*sin(3*t);
             pant(p,5*t,.95);
         },
         meow(p,t,f) {
@@ -294,9 +263,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
         roll(p,t,over) {
             barrel(p,t,13,.42);
             p.root.squash-=.07*over;
-            p.tail.lift=.24+.29*over;
-            p.tail.curlUp=3.7;
-            p.tail.side+=.46*sin(t);
             // Small folded ears slide along the cheeks as the face rolls
             // onto the floor. The nose-over-tail ear pose pulls them back.
             p.earL.pitch=p.earR.pitch=-.14;
@@ -320,17 +286,14 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
         p.chest.x+=2*sin(t-.11)*w;
         p.earL.splay+=.41*swell(t-.23)*w;
         p.earR.splay+=.41*swell(t+.27)*w;
-        p.tail.side-=.47*sin(t-.24)*w;
     }
     pet('dachshund',{
         breath:[.91,.61,.044],
-        tail:{rest:[-.62,.574,.453,.317],seat:[1.43,-.76],focus:[.32,.41],call:[.49,.54]},
         idle(p,t) {
             const scent=win(t,.084,.609,.187);
             trail(p,1.18*t,.3*scent);
             p.head.pitch+=.051*bump(t,.251,.074);
             p.earL.pitch+=.14*bump(t,.473,.136);
-            p.tail.curlUp+=.17*bump(t,.642,.17);
         },
         walk:gait(27,.63,[0,.5,.33,.83],5.2,4.6,(p,t)=>{
             const pass=t-.125;
@@ -347,21 +310,17 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.head.y=47+3*cos(t-.38);
             p.head.pitch=.18-.19*bend;
             ears(p,.28,.49*swell(t-.31));
-            p.tail.lift-=.43;
-            p.tail.side=.48*sin(t-.16);
         }),
         sit(p,t) {
             const detect=bump(t,.307,.227);
             bow(p,2.3*detect,3.14*detect);
             look(p,-.145*detect,.103*detect,.071*detect);
             p.earR.splay+=.19*bump(t,.388,.168);
-            p.tail.curlSide+=.163*sin(t);
         },
         loading(p,t) {
             trail(p,1.5*t,win(t,.022,.977,.23));
             p.legFL.z+=7*swell(t);
             p.legFR.z+=7*swell(t+.16);
-            p.tail.curlSide+=.52*sin(3*t);
         },
         lieDown:settle(.641,.473,.649,(p,t)=>{
             const reach=bump(t,.542,.257);
@@ -378,15 +337,13 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.legBR.z=-17;
             p.legFL.z=27;
             p.legFR.z=29;
-            p.tail.side=.64;
-            p.tail.curlSide=.51+.23*sin(2*t);
             p.earL.splay+=.32*bump(t,.59,.082);
         },
+        wakeSeconds:.84,
         wake:settle(.37,.64,.54,(p,t)=>{
             const wriggle=win(t,.18,.87,.17);
             p.pelvis.x+=4*wriggle*sin(3*t);
             p.head.z+=6*wriggle;
-            p.tail.lift+=.59*wriggle;
             trail(p,2*t,bump(t,.72,.255));
             p.legFR.z+=9*bump(t,.59,.23);
         }),
@@ -397,7 +354,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.earL.splay+=.61*up;
             p.earR.splay+=.55*bump(t,.31,.19);
             sniff(p,.59*back,.42*(s || -1));
-            p.tail.lift-=.148*up;
         },.2),
         landing:[141,.585,.802,44],
         spinFall(p,t,spin,flat,rise) {
@@ -414,8 +370,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.head.yaw-=.64*joy;
             bow(p,9*joy,5*joy);
             p.pelvis.x+=5*joy;
-            flag(p,t,.45+.092*cos(n),.5-.17*cos(n-.14),-.48,-.28);
-            wag(p,6*t,.38*joy,.12);
             ears(p,.1*joy,.42*joy*swell(n));
             p.eyes.happy*=.61+.39*ss(.7,.92,t);
         },
@@ -427,14 +381,12 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             bow(p,4*reach-3*h,8*reach);
             p.earL.splay+=.39*sin(t);
             p.earR.splay-=.39*sin(t);
-            p.tail.lift-=.75;
         },
         meow(p,t,f) {
             const yip=swell(2.23*t);
             call(p,f,.37+.78*yip,3,-.39,8);
             p.chest.z+=4*f;
             ears(p,.32*f*yip,.55*f*swell(2.23*t-.175));
-            p.tail.lift-=.11*f;
         },
         roll(p,t,over) {
             barrel(p,t,18,.29);
@@ -451,7 +403,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
     // When the head dips to offer a paw the tail is still catching up.
     pet('golden',{
         breath:[1.42,.54,.04],
-        tail:{rest:[.006,.27,.19,.1],seat:[1.745,-.43],focus:[.28,.26],call:[.4,.36]},
         idle(p,t) {
             // One broad, quiet sweep. The last wave trails the hips.
             const greet=win(t,.042,.659,.182);
@@ -464,7 +415,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             const pass=t-.125;
             p.pelvis.x+=2.4*sin(pass);
             p.pelvis.roll-=.12*sin(pass);
-            p.tail.curlSide+=.46*sin(pass);
             p.head.roll+=.12*sin(pass);
             ears(p,.25*swell(pass),.25*swell(2*pass));
             pant(p,2*t,.8*swell(pass));
@@ -476,7 +426,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.head.y+=4*swell(t+.24);
             p.earL.splay+=.51*swell(t+.09);
             p.earR.splay+=.49*swell(t+.17);
-            wag(p,t,.41,.24);
             pant(p,2*t,.96);
         }),
         sit(p,t) {
@@ -486,7 +435,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.chest.x+=2.85*offer;
             p.head.pitch-=.083*offer;
             p.mouth.open=.347*offer;
-            wag(p,2*t,.18*(1-.57*swell(t)));
         },
         loading(p,t) {
             const hope=bump(t,.2,.18)+.68*bump(t,.68,.23);
@@ -499,7 +447,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
         },
         lieDown:settle(.5,.66,.79,(p,t)=>{
             const rest=bump(t,.652,.263);
-            p.tail.curlSide+=.24*bump(t,.493,.194);
             p.legFR.z+=4.3*rest;
             lean(p,-1.75*rest,.111*rest);
         }),
@@ -510,11 +457,10 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.legFR.z=32;
             p.legFR.x=-15;
             p.legBL.z=-21;
-            p.tail.side=1.16;
-            p.tail.curlSide=1.62+.25*sin(t);
             p.legFR.z+=4*bump(t,.58,.17);
             p.earR.splay+=.29*bump(t,.72,.106);
         },
+        wakeSeconds:.89,
         wake:settle(.52,.38,.325,(p,t)=>{
             const shake=win(t,.49,.95,.17);
             // Water-shake travels from muzzle to shoulders to plume.
@@ -545,7 +491,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
         spinFall(p,t,spin,flat,rise) {
             p.earL.splay+=.66*spin;
             p.earR.splay+=.66*spin;
-            p.tail.curlSide-=.51*flat;
             p.legFL.z+=8*flat;
             p.legBR.x+=8*flat;
             p.mouth.open=.74*(flat+rise);
@@ -553,7 +498,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
         },
         purr360(p,t,joy) {
             const n=pivot(p,t,6,13,.14,.83);
-            flag(p,t,.49+.09*sin(5*t),.34+.12*sin(5*t-.18),.24,.18);
             wiggle(p,5*t,3.65,joy);
             pant(p,7*t,joy);
             p.earL.splay+=.51*joy*swell(n);
@@ -580,7 +524,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.head.y+=4*over;
             p.earL.pitch-=.52*over;
             p.earR.pitch-=.68*swell(t-.13);
-            p.tail.curlSide+=.91*sin(t-.18);
             p.mouth.open=.51*swell(t);
         }
     });
@@ -597,7 +540,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
     }
     pet('jackRussell',{
         breath:[1.01,.37,.031],
-        tail:{rest:[-.073,.461,.886,.239],seat:[1.12,-.68],focus:[.69,.28],call:[.73,.49]},
         idle(p,t) {
             // The terrier stays planted. A quick ear and tail answer a sound.
             const perk=bump(t,.219,.122);
@@ -605,7 +547,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.earR.splay+=.146*bump(t,.286,.093);
             bow(p,-1.68*perk,.84*perk);
             p.head.yaw+=.09*bump(t,.27,.169);
-            wag(p,4*t,.158*win(t,.093,.611,.173));
         },
         walk:gait(34,.53,[0,.5,.36,.86],14,8,(p,t)=>{
             const step=swell(t*2-.12);
@@ -613,7 +554,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.head.y+=4.6*step;
             p.head.roll+=.14*sin(t);
             ears(p,.49*sin(2*t-.18),.36*swell(2*t-.24));
-            p.tail.side+=.57*sin(2*t);
         }),
         run:gait(79,.235,[.025,.051,.49,.445],13,12,(p,t)=>{
             // The live gait already adds lift between the two contacts.
@@ -626,7 +566,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.pelvis.y+=3*swell(t+.4);
             p.legBL.z-=3*bump(t,.39,.16);
             p.legBR.z-=3*bump(t,.39,.16);
-            p.tail.lift+=.54*sin(t-.11);
             pant(p,t,.87);
         }),
         sit(p,t) {
@@ -635,7 +574,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.earL.splay+=.19*poise;
             p.earR.pitch+=.139*bump(t,.322,.116);
             paw(p,1,bump(t,.61,.158),11,5,22,.58);
-            p.tail.curlSide+=.17*sin(2*t);
         },
         loading(p,t) {
             const pawing=win(t,.08,.93,.14);
@@ -657,27 +595,24 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.head.yaw=.35;
             p.head.roll=.16;
             p.earL.splay+=.34;
-            p.tail.side=.86;
-            p.tail.curlSide=.49;
             const chase=win(t,.27,.72,.13);
             p.legFL.z+=5*chase*sin(5*t);
             p.legFR.z-=5*chase*sin(5*t);
             p.legBL.z-=6*chase*sin(5*t-.23);
             p.legBR.z+=6*chase*sin(5*t-.23);
         },
+        wakeSeconds:.62,
         wake:settle(.334,.36,.25,(p,t)=>{
             p.earR.splay+=.44*bump(t,.154,.116);
             spring(p,t,.56,.138,12);
             pair(p,bump(t,.58,.12),11,12,24,.69);
             play(p,bump(t,.79,.15));
-            p.tail.side+=.56*win(t,.45,.96,.14)*sin(6*t);
         }),
         tap:strike(27,43,18,(p,t,s,up,hit,back)=>{
             lift(p,(s ? 3 : 7)*up);
             p.root.squash+=.09*up-.14*hit;
             p.head.z+=4*hit;
             ears(p,.36*up,.77*bump(t,.365,.215));
-            p.tail.lift+=.56*back;
             p.mouth.open=.65*back;
         },.185),
         landing:[-161,.561,.756,31],
@@ -696,15 +631,12 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             ears(p,.51*air,.67*air);
             p.head.roll+=.2*joy*sin(3*t);
             p.mouth.open=.87*joy;
-            flag(p,t,.71+.16*air,.38,-.39,-.27);
-            wag(p,8*t,.39*joy,.09);
         },
         stretch(p,t,h) {
             const bounce=swell(t*3);
             p.pelvis.y+=5*bounce-4;
             p.chest.y+=3*bounce;
             p.head.pitch-=.25*bounce;
-            p.tail.side+=.51*sin(6*t);
             ears(p,.35*sin(3*t-.21),.44*bounce);
             pant(p,5*t,.68+.27*h);
         },
@@ -714,7 +646,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.pelvis.y-=2*f*yap;
             p.eyes.happy=.85*f*yap;
             ears(p,.31*f*yap,.74*f*swell(3.46*t-.24));
-            p.tail.side+=.74*f*sin(3.46*t);
         },
         roll(p,t,over) {
             p.root.pitch-=.51*sin(t+.06);
@@ -733,17 +664,14 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
         p.head.pitch-=.15*w;
         p.earL.pitch-=.36*w;
         p.earR.splay+=.39*w;
-        p.tail.lift-=.29*w;
     }
     pet('borderCollie',{
         breath:[.76,.67,.035,.4],
-        tail:{rest:[-.52,.53,.41,.24],seat:[1.41,-.24],focus:[-.33,.52],call:[.11,.63]},
         idle(p,t) {
             const fix=win(t,.091,.591,.172);
             focus(p,.276*fix);
             p.eyes.lookX=.327*win(t,.079,.46,.119);
             p.earL.pitch-=.134*bump(t,.181,.116);
-            p.tail.curlSide+=.154*bump(t,.446,.192);
         },
         walk:gait(46,.63,[.03,.53,.38,.88],8,7,(p,t)=>{
             focus(p,.9);
@@ -751,7 +679,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.pelvis.x-=3.5*sin(t);
             p.head.y=42+.83*cos(2*t-.1);
             p.head.x+=.8*sin(t);
-            p.tail.curlSide+=.58*sin(t-.26);
         }),
         run:gait(102,.28,[0,.137,.585,.43],11,13,(p,t)=>{
             focus(p,.49);
@@ -761,14 +688,12 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.pelvis.x-=3.4*sin(t);
             p.earL.pitch+=.34*swell(t-.27);
             p.earR.splay+=.39*swell(t-.33);
-            p.tail.side-=.41*sin(t-.18);
         }),
         sit(p,t) {
             const listen=bump(t,.283,.188);
             look(p,-.101*listen,-.062*listen,.142*listen);
             p.earL.pitch-=.176*listen;
             p.earR.splay+=.155*bump(t,.341,.14);
-            p.tail.curlSide+=.17*bump(t,.421,.206);
         },
         loading(p,t) {
             const track=sin(t);
@@ -784,7 +709,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.head.yaw-=.154*watching;
             p.earL.pitch-=.127*watching;
             p.head.z+=3.4*watching;
-            p.tail.side-=.204*bump(t,.669,.245);
         }),
         sleep(p,t) {
             p.head.yaw=.08;
@@ -794,9 +718,8 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             pair(p,1,10,0,32,.09);
             p.earL.pitch+=.53-.5*bump(t,.57,.127);
             p.earR.splay+=.34*bump(t,.69,.12);
-            p.tail.side=.84;
-            p.tail.curlSide=1.17+.28*sin(t);
         },
+        wakeSeconds:.68,
         wake:settle(.435,.54,.235,(p,t)=>{
             p.earL.pitch-=.69*bump(t,.126,.114);
             look(p,-.46*bump(t,.27,.16));
@@ -804,7 +727,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             focus(p,fix);
             p.legFL.z+=9*fix;
             p.pelvis.x-=4*fix;
-            p.tail.curlSide+=.73*bump(t,.77,.18);
         }),
         tap:strike(24,36,25,(p,t,s,up,hit,back)=>{
             focus(p,.81*up);
@@ -813,7 +735,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.chest.z+=5*hit;
             p.pelvis.x-=4*(s || -1)*up;
             p.earR.splay+=.38*hit;
-            p.tail.side-=.61*(s || -1)*back;
         },.191),
         landing:[-143,.571,.775,43],
         spinFall(p,t,spin,flat,rise) {
@@ -830,8 +751,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.head.yaw-=.63*joy;
             lean(p,-5*joy,-.16*joy);
             bow(p,4*joy,5*joy);
-            flag(p,t,.24+.095*cos(n),.59+.13*cos(n-.25),-.49,-.37);
-            wag(p,4*t,.41*joy,.18);
             play(p,bump(t,.84,.153));
             p.earL.pitch-=.36*joy;
             p.earR.splay+=.41*joy*swell(n);
@@ -841,8 +760,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.pelvis.x-=6*flank;
             p.chest.x+=3*flank;
             look(p,.32*flank,-.15,-.12*flank);
-            p.tail.lift-=1.32;
-            p.tail.side-=.6*flank;
             p.earL.pitch-=.36;
             p.earR.splay+=.46*swell(t);
         },
@@ -852,14 +769,12 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.earL.pitch-=.36*f;
             p.earR.splay+=.49*woof*f;
             p.head.roll+=.24*f;
-            p.tail.lift-=.091*f;
         },
         roll(p,t,over) {
             p.root.roll=-.21*sin(t);
             p.root.pitch-=.31*sin(t+.125);
             p.earL.pitch+=.57*over;
             p.earR.splay+=.52*swell(t-.23);
-            p.tail.curlSide-=.83*sin(t-.15);
         }
     });
 
@@ -951,6 +866,7 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,pa
             p.earR.pitch+=.34*bump(t,.58,.08);
             p.earL.splay+=.23*bump(t,.69,.09);
         },
+        wakeSeconds:.76,
         wake:settle(.59,.4,.28,(p,t)=>{
             const fluff=bump(t,.51,.217);
             bow(p,-6*fluff);

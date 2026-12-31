@@ -358,9 +358,6 @@ const appearance = (() => {
         const lift=Math.min(pose.legFL.y,pose.legFR.y);
         const hop=tools.smooth(lift,0,6)*(1-tools.smooth(lift,10,22));
         p.rab.tip += .4*hop*Math.sin(pose.tail.phase);
-        // The original rabbit solver tucks the cotton tail against the
-        // hocks. Let it pop up with the hindquarters during a binky.
-        p.tail.lift+=pose.fx.purr*(1.22+.44*hop);
         rabbit.skull(p,tools);
         return p;
     };
@@ -375,9 +372,8 @@ const appearance = (() => {
             paint, word: 'HUFF', earRim: false, sleepOffset: panda ? 10 : 4,
             pose:bubbleLetters,
             dim: {skull: panda ? [29, 22, 22] : [26, 20, 22], tailR0: panda ? 9 : 11, tailR1: panda ? 8.2 : 5.8, tailLen: panda ? 52 : 58},
-            ...(panda && {ears: side => [0, 1, 2].map(n => ({
-                x: side*(22.5-n), y: 19-n*2, z: 1, hw: 10.5, hh: 10.5, th: 8.8, a: 0, b: 0
-            }))}),
+            ...(panda && {ears: petEar([0, 1, 2].map(n =>
+                [22.5-n,19-n*2,1,10.5,10.5,8.8]),.94)}),
             coats: {[name]: {...coats.orange, animal: name, fur, rim, stripe: null, eye: '#FFF0D9'}}
         });
     }

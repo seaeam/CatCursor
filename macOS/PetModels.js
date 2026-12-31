@@ -15,6 +15,22 @@ function axolotlGill(side,joint,index,cranial) {
     return {length,branch};
 }
 
+// Sections run from the mobile tip to the hinge. Rotate each section
+// about the same anchor so bends stay connected as the head rolls.
+function petEar(sections, spring=1) {
+    const {sin,cos}=Math;
+    const [bx,by,bz] = sections[sections.length-1];
+    return (side, joint) => {
+        const pitch = -joint.pitch*spring, spread = -joint.splay*spring;
+        const cp=cos(pitch), sp=sin(pitch), cs=cos(spread), ss=sin(spread);
+        return sections.map(([x,y,z,hw,hh,th,tilt=0])=>{
+            const up=(y-by)*cp-(z-bz)*sp;
+            return {x:side*(bx+(x-bx)*cs-up*ss), y:by+(x-bx)*ss+up*cs,
+                z:bz+(y-by)*sp+(z-bz)*cp, hw,hh,th, a:pitch,b:side*(spread+tilt)};
+        });
+    };
+}
+
 // Dimensions are in joint space, before the common orthographic camera and
 // the user's scale. Each breed has one skeleton for flat and shaded drawing.
 function registerPetModels({rig, warm, bubbleLetters, patterns}) {
@@ -25,31 +41,17 @@ function registerPetModels({rig, warm, bubbleLetters, patterns}) {
     const cream = '#FFF2D9', cocoa = '#452C2B', slate = '#262331', rose = '#D97879';
     const models = {};
 
-    // Sections run from the mobile tip to the hinge. Rotate each section
-    // about the same anchor so bends stay connected as the head rolls.
-    function ear(sections, spring=1) {
-        const [bx,by,bz] = sections[sections.length-1];
-        return (side, joint) => {
-            const pitch = -joint.pitch*spring, spread = -joint.splay*spring;
-            const cp=cos(pitch), sp=sin(pitch), cs=cos(spread), ss=sin(spread);
-            return sections.map(([x,y,z,hw,hh,th,tilt=0])=>{
-                const up=(y-by)*cp-(z-bz)*sp;
-                return {x:side*(bx+(x-bx)*cs-up*ss), y:by+(x-bx)*ss+up*cs,
-                    z:bz+(y-by)*sp+(z-bz)*cp, hw,hh,th, a:pitch,b:side*(spread+tilt)};
-            });
-        };
-    }
     function pointed(x,y,w,base=16,tip=2.7,spring=.7) {
-        return ear([[x,y,-3,tip,tip,tip],[mix(x,base,.28),mix(y,12,.28),-2,w*.58,w*.55,w*.46],
+        return petEar([[x,y,-3,tip,tip,tip],[mix(x,base,.28),mix(y,12,.28),-2,w*.58,w*.55,w*.46],
                     [base,15,-1,w,8,w*.84],[base-1,10,0,w*.87,7,w*.7]],spring);
     }
     function round(x,y,r,z=-1) {
-        return ear([[x,y,z,r,r*.98,r*.74],[x-2.6,y-3,z,r*.82,r*.86,r*.75]],.32);
+        return petEar([[x,y,z,r,r*.98,r*.74],[x-2.6,y-3,z,r*.82,r*.86,r*.75]],.32);
     }
-    const fold = ear([[24,11,11,5.6,5.1,5.1],[21,16,7,9,6,6.1],[17,15,1,8,6,6.4]],.6);
-    const floppy = ear([[27,1,10,4.2,4.4,5.1],[25,10,7,7.1,7,7],
+    const fold = petEar([[24,11,11,5.6,5.1,5.1],[21,16,7,9,6,6.1],[17,15,1,8,6,6.4]],.6);
+    const floppy = petEar([[27,1,10,4.2,4.4,5.1],[25,10,7,7.1,7,7],
                         [22,16,3,8.9,7.2,8],[17,13,-1,7,6,7]],.82);
-    const tucked = ear([[0,2,0,1,1,1],[0,0,0,1,1,1]],0);
+    const tucked = petEar([[0,2,0,1,1,1],[0,0,0,1,1,1]],0);
     const stocky = {pelvis:[17.5,20],mid:[17.2,20],chest:[17,18.5],neck:[13,15],
         front:[8.7,7.4],back:[[10,12],[8,10]],paw:5.8,foot:[5,7,6]};
     const slim = {pelvis:[13.2,16],mid:[12,15],chest:[13.4,14],neck:[9,10],
@@ -118,7 +120,7 @@ function registerPetModels({rig, warm, bubbleLetters, patterns}) {
             face:(c,m,p,t,style)=>patterns.face(c,m,p,t,style,spec),
         });
         models[key]=spec;
-        CatClips.own[key]={swish:-(gait.swish ?? .85)};
+        CatClips.own[key]={swish:gait.swish ?? 1};
     }
 
     // Retarget after input blending. Do not edit the controller's cached pose:
@@ -193,21 +195,21 @@ function registerPetModels({rig, warm, bubbleLetters, patterns}) {
     }
 
     add('scottishFold', {
-        leg:19, carriage:[.53,1.12,.12,.48,.32],
+        leg:19,
         fur:'#C7AF96', skull:[29,23,22.4], head:.88, ears:fold, body:stocky, extra:cheeks(19,-6,10.8),
         tail:[43,6.6,4.6], eye:'#FFE49C', dim:{eyeAz:.52,eyeR:6.2}, nose:'#A35C54',
         earColor:'#937465', muzzleColor:cream, socks:'#F3DFC2', tabby:'#91705E', bands:4,
         gait:{lower:2,neck:-1,pillow:5},
     });
     add('japaneseBobtail', {
-        leg:21, carriage:[.89,.32,.62,.46,.56],
+        leg:21,
         fur:'#F9F1DF', skull:[25,20.6,21], head:.86, ears:pointed(19,37,10), body:slim,
         tail:[15,4,7,bob], tip:slate, eye:'#91CCAA', colors:{eyeR:'#EEB250'},
         earColor:slate, otherEar:'#CF6C2F', muzzleColor:'#FFFAED',
         gait:{swish:.35,neck:1,pillow:3,kick:.56},
     });
     add('britishShorthair', {
-        leg:19.5, carriage:[.25,.96,-.04,.49,.25],
+        leg:19.5,
         fur:'#8496AC', skull:[29,23,23.5], head:.9, ears:pointed(20,29,9,17,5.1,.42),
         tail:[44,7.2,5.6], body:stocky, extra:cheeks(19,-6,12),
         eye:'#FFBD50', nose:'#504052', pupil:'#281B21', light:cool, muzzleColor:'#BAC5D4',
@@ -215,14 +217,14 @@ function registerPetModels({rig, warm, bubbleLetters, patterns}) {
         gait:{lower:1.5,neck:-.8,pillow:5},
     });
     add('munchkin', {
-        leg:14, carriage:[.68,1.09,.22,.48,.36],
+        leg:14,
         fur:'#E7AD6A', skull:[26,21,21], head:.84, ears:pointed(16,35,10,15),
         tail:[47,5.1,3.7], body:low, dim:{eyeR:5.9},
         eye:'#ADDBAC', muzzleColor:cream, chest:cream, socks:cream, tabby:'#B26338', bands:5,
         length:3, gait:{lower:9,neck:-2,pillow:2,fold:.05},
     });
     add('ragdoll', {
-        leg:20.5, carriage:[.21,.86,-.19,.48,.33],
+        leg:20.5,
         fur:'#F6E6CF', skull:[27,22,22], head:.89, ears:pointed(20,36,11.4,17,3.6,.55),
         tail:[53,5,7,plume], body:plush, extra:cheeks(21,-6,10), eye:'#68BEFB',
         dim:{eyeW:1.78,eyeR:6.05}, lid:cream, earColor:'#644344', earInner:'#C88789',
@@ -231,14 +233,14 @@ function registerPetModels({rig, warm, bubbleLetters, patterns}) {
         gait:{plume:true,pillow:9,lowTail:.22,swish:1.34,fold:.07},
     });
     add('bengal', {
-        leg:22, carriage:[.42,1.21,.09,.32,.43],
+        leg:22,
         fur:'#D58B45', skull:[24.5,20,21.8], head:.84, ears:pointed(17,32,9,16,3.6),
         tail:[55,5.2,3.8], body:slim, eye:'#ABDA83', nose:'#9B4B42', muzzleColor:cream,
         chest:'#F6CD92', tabby:'#5D3020', bands:6, length:1.6,
         gait:{neck:2,sniff:2,pillow:4,kick:.6},
     });
     add('sphynx', {
-        leg:21.5, carriage:[.66,1.56,.19,.67,.48],
+        leg:21.5,
         fur:'#E2AA9F', skull:[23.8,20,21.3], head:.89, ears:pointed(26,43,13,17,2.8,.88),
         tail:[53,3.8,1.65], body:slim, light:pink, eye:'#9BE4DC', nose:'#A8555C',
         sleepOffset:17, bubble:14,
@@ -246,7 +248,7 @@ function registerPetModels({rig, warm, bubbleLetters, patterns}) {
         gait:{neck:1.5,pillow:4,fold:.31},
     });
     add('persian', {
-        leg:18, carriage:[.04,.79,-.25,.44,.24],
+        leg:18,
         fur:'#F9F1E7', skull:[28,23,21.5], head:.91, ears:pointed(19,29,10,16,5,.48),
         extra:ruff(22,15.5,12,10.6,-2), tail:[50,6,8,t=>plume(t)+1.6], body:plush, light:cool,
         eye:'#70CEDB', colors:{eyeR:'#FBB951'}, dim:{eyeAz:.52,eyeR:6.1,eyeW:1.73},
@@ -255,7 +257,7 @@ function registerPetModels({rig, warm, bubbleLetters, patterns}) {
     });
 
     add('jackRussell', {
-        leg:18, carriage:[.94,.55,.66,.34,.65],
+        leg:18,
         dog:true, word:'ARF', fur:'#FCF4E2', skull:[24,20,21], ears:floppy,
         tail:[31,4.2,2.6], tailColor:'#B35B30', tip:cream, body:low,
         earColor:'#9A4728', eye:'#FFD18E', nose:'#20181B',
@@ -264,9 +266,9 @@ function registerPetModels({rig, warm, bubbleLetters, patterns}) {
         gait:{lower:4,pillow:3,kick:.58},
     });
     const alert = pointed(23,37,10,18,3.4,.8);
-    const bent = ear([[25,21,11,4.3,3.4,4],[23,26,4,6,6,6],[18,15,0,9.9,9,8]],.74);
+    const bent = petEar([[25,21,11,4.3,3.4,4],[23,26,4,6,6,6],[18,15,0,9.9,9,8]],.74);
     add('borderCollie', {
-        leg:21.5, carriage:[-.21,.67,-.16,.38,.5],
+        leg:21.5,
         dog:true, word:'WOOF', fur:'#30323D', skull:[25,21,21.7], head:.9,
         ears:(s,j)=>s===1 ? alert(s,j) : bent(s,j), extra:cheeks(18,-7,10.6),
         tail:[48,5.7,6,plume], tip:'#FFF8E8', body:{...plush,pelvis:[15,18],mid:[14.5,18]},
@@ -284,7 +286,7 @@ function registerPetModels({rig, warm, bubbleLetters, patterns}) {
         dim:{eyeEl:.21,eyeAz:.5,spinEl:1.15}, gait:{lower:2,pillow:5,swish:.36},
     });
     add('possum', {
-        leg:16.5, carriage:[-.48,.86,-.37,.62,.43],
+        leg:16.5,
         word:'PEEP', fur:'#8C8996', skull:[24.5,20,20.6], head:.83, ears:round(20,18,9),
         body:low, tail:[59,5.2,1.9], earColor:slate, earInner:'#EEA199', tailColor:'#F19D96',
         nose:'#D66A75', muzzle:puff(0,-6,21,7.8,6.8,11), muzzleColor:'#FFF0D9', chest:cream,
@@ -292,12 +294,22 @@ function registerPetModels({rig, warm, bubbleLetters, patterns}) {
         gait:{lower:6,neck:-3,lowTail:.88,sniff:4,pillow:6,fold:.02},
     });
     add('otter', {
-        leg:16, carriage:[-.36,.18,-.34,.13,.28],
+        leg:16,
         word:'PEEP', fur:'#976044', skull:[26.8,20.3,21], ears:round(23,11,6.4),
         body:low, tail:[47,10,2.7], length:4.6, lid:slate, nose:'#3B2424', earInner:'#543333',
         muzzle:puff(0,-5,19,12.5,8.6,6.5), muzzleColor:'#F9DCB2', chest:'#F4D6A6', socks:'#55342B',
         dim:{eyeEl:.19,eyeR:5.1,eyeAz:.54}, extra:cheeks(17,-6,10.2),
         gait:{lower:6,neck:-3,sniff:4,pillow:6,height:4,fold:-.14,kick:.36},
+        motion(p,name,t,moving,run) {
+            if (!moving) return;
+            const beat=TAU*(run ? t : 2*t);
+            p.tail.lift=(run ? -.34 : -.36)+(run ? .086 : .052)*cos(beat-TAU*.13);
+            p.tail.curlUp=(run ? .13 : .18)+.14*cos(beat-TAU*.3);
+            p.tail.side=.28*.42*sin(TAU*(t-.1));
+            p.tail.curlSide=.28*.83*sin(TAU*(t-.24));
+            p.tail.wave=.28*.42;
+            p.tail.phase=TAU*t;
+        },
         adapt:trailingTail,
     });
     add('capybara', {
@@ -320,7 +332,7 @@ function registerPetModels({rig, warm, bubbleLetters, patterns}) {
         gait:{lower:3,pillow:9,swish:.25,fold:-.09,kick:.49},
     });
     add('wolf', {
-        leg:22, carriage:[-.55,.55,-.35,.31,.24],
+        leg:22,
         dog:true,word:'HOWL',fur:'#748598', skull:[25.8,21,23], head:.89, bubble:11, sleepOffset:12,
         ears:pointed(20,39,11.6,17,2.6,.66), body:{...plush,mid:[14,17],pelvis:[15,18]},
         tail:[47,6,6,plume], tip:'#364252', length:2.7,
@@ -336,7 +348,7 @@ function registerPetModels({rig, warm, bubbleLetters, patterns}) {
         },
     });
     add('lion', {
-        leg:21, carriage:[-.55,1.08,-.29,.73,.44],
+        leg:21,
         word:'ROAR',fur:'#EFAE50', skull:[26.5,22,22.5], head:.89,scale:.94,
         ears:round(23,22,8,4), earInner:'#6C3226', body:stocky, tail:[54,3,5,knot], tip:'#753720',
         extra:ruff(29,26,15,11.2,-5), nose:'#512423', eye:'#FFF4CE',
@@ -345,7 +357,7 @@ function registerPetModels({rig, warm, bubbleLetters, patterns}) {
         sleepOffset:14, bubble:8,
     });
     add('tiger', {
-        leg:21.5, carriage:[-.28,.94,-.12,.52,.34],
+        leg:21.5,
         word:'ROAR',fur:'#F18A32', skull:[28.4,22,23.3], head:.88,
         ears:round(21,19,9), earColor:'#372125', earInner:'#FFD3AB', body:stocky,
         extra:cheeks(19,-5,11.5), eye:'#FFEAB0', tail:[52,5.8,4.2], nose:'#9E4A43',
@@ -699,7 +711,7 @@ function registerPetModels({rig, warm, bubbleLetters, patterns}) {
     add('axolotl',{
         fur:'#FFACC1',skull:[29.5,20,21.5],head:.89,tail:[48,8,2.3],body:low,nose:'#752B4C',
         word:'PEEP',eye:'#FFF7F4',pupil:'#401C3D',lid:'#682047',form:amphibian(false),light:pink,
-        ears:ear([[44,4,-8,4,4,4],[20,2,-2,5,5,4]]),dim:{eyeAz:.61,eyeEl:.08,eyeR:4.8},
+        ears:petEar([[44,4,-8,4,4,4],[20,2,-2,5,5,4]]),dim:{eyeAz:.61,eyeEl:.08,eyeR:4.8},
         adapt:p=>amphibianPose(p,false),
         length:2,gait:{lower:12,neck:-10,height:-7,swish:.75,sniff:3.2,pillow:4},
         motion(p,name,t,moving) {
@@ -776,7 +788,7 @@ function registerPetModels({rig, warm, bubbleLetters, patterns}) {
     add('hermitCrab',{
         fur:'#F77A53',skull:[19.6,12.3,14.3],head:.91,tail:[6,2,1],body:low,word:'PEEP',
         raisedEyes:true,eye:'#FFF4DB',nose:'#55262A',form:hermit,scale:.98,sleepOffset:17,
-        ears:ear([[11,18,7,7.5,7.5,7.5],[9,5,5,3,3,3]],.46),
+        ears:petEar([[11,18,7,7.5,7.5,7.5],[9,5,5,3,3,3]],.46),
         gait:{lower:12,neck:-12,swish:0,height:-10,pillow:2},
         motion(p,name,t,moving,run) {
             const beat=TAU*t*(moving ? 2 : 1);

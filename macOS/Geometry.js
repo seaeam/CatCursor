@@ -288,8 +288,16 @@ function updatePet(now,dt,x,y,width,height,coat,size,action,dx,dy,pixelRatio=1,l
     if (!loading && action.startsWith('preview:')) {
         const name = action.slice(8);
         if (Object.hasOwn(CatClips.clips,name)) changePreview({name,start:now,x,y},now);
-    } else if (preview && (action || Math.hypot(x-preview.x,y-preview.y)>5)) {
+    } else if (preview && (action || Math.hypot(x-preview.x,y-preview.y)>
+        (preview.name==='sleep' ? CatController.TUNE.wakePx : 5))) {
+        // The tray can show sleep before the live controller has settled.
+        // Carry that pose into the controller's wake instead of cutting to a walk.
+        const rise=!action && preview.name==='sleep' && cat.state!=='sleep';
         changePreview(null,now);
+        if (rise) {
+            cat.trigger('wake');
+            if (transition) transition.duration=320;
+        }
     }
     if (action==='drag' && !held) beginYarn(x,y,scale,width,height);
     if (action==='hold' && !grabbed) grabbed = cat.grab();
