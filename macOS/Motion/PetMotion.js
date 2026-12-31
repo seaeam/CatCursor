@@ -130,20 +130,20 @@ function registerPetMotion(rig, models) {
 
     // Turning in place is a sequence of steps around planted toes. The
     // return stroke swings the foot to the next sector of the circle.
-    function pivot(p,t,steps,height,start=.09,end=.89,biped=false,turns=1) {
+    function pivot(p,t,steps,height,start=.09,end=.89,biped=false) {
         // Roll into a steady angular velocity. Spending the entire centre
         // of the turn at a sprint would leave just two frames per footfall.
         const time=clamp((t-start)/(end-start)), ramp=.19;
         const edge=min(time,1-time);
         const progress=(edge<ramp ? edge*edge/(2*ramp) : edge-.5*ramp)/(1-ramp);
-        const u=(time<.5 ? progress : 1-progress)*turns, yaw=TAU*u*Math.sign(steps);
+        const u=time<.5 ? progress : 1-progress, yaw=TAU*u*Math.sign(steps);
         const n=abs(steps), sector=TAU/steps;
         const weight=win(t,start-.05,end+.05,.1);
         p.root.yaw+=yaw;
         for (let i=0;i<(biped ? 2 : 4);i++) {
             const q=p[feet[i]], x=q.x, z=q.z;
             const f=frac(n*u-[0,.5,.52,.02][i]);
-            const stance=turns>1 ? .38 : .48;
+            const stance=.48;
             const swing=clamp((f-stance)/(1-stance));
             const a=sector*(.5*stance-f+ss(0,1,swing))*weight;
             const c=Math.cos(a), s=Math.sin(a);
@@ -312,7 +312,7 @@ function registerPetMotion(rig, models) {
     function pet(key,program) {
         programs[key]=program;
     }
-    const tools={pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean,bow,paw,pair,ears,lift,wag,flag,
+    const tools={pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,paw,pair,ears,lift,wag,flag,
         sin,cos,swell,win,bump,ss,mix,clamp,frac,TAU};
     catMoves(tools);
     dogMoves(tools);
@@ -354,13 +354,13 @@ function registerPetMotion(rig, models) {
         const value=new Float64Array(4);
         let side=0, heading, handoff=0;
         return {
-            // Choose a flank once. Land the turn on the same side as
-            // the resting tail. Keep nose, paws and tail together through
-            // a nap, even if the pointer jitters or the pet wakes.
+            // The pause before circling the pointer is already idle.
+            // Settle towards the final upper-right stance, not the
+            // incoming heading. Keep that flank through the whole nap.
             orient(p,yaw,state,still) {
                 if (state==='idle' || state==='sit' || state==='loading' ||
                     state==='lieDown' || state==='sleep' || state==='wake' || state==='purr360') {
-                    if (!side) side=yaw>0 ? -1 : 1;
+                    if (!side) side=state==='idle' || yaw<=0 ? 1 : -1;
                     if (side<0) reflect(p);
                     return;
                 }
@@ -380,12 +380,12 @@ function registerPetMotion(rig, models) {
                 // tail into a walk and immediately dropping it again.
                 if (dynamic && (state==='walk' || state==='run') && still>.044) {
                     const rest=anchors(program).idle.tail;
-                    const w=ss(.044,.258,still), sign=yaw>0 ? -1 : 1;
+                    const w=ss(.044,.258,still);
                     const tail=p.tail;
                     tail.lift=mix(tail.lift,rest.lift,w);
                     tail.curlUp=mix(tail.curlUp,rest.curlUp,w);
-                    tail.side=mix(tail.side,sign*rest.side,w);
-                    tail.curlSide=mix(tail.curlSide,sign*rest.curlSide,w);
+                    tail.side=mix(tail.side,rest.side,w);
+                    tail.curlSide=mix(tail.curlSide,rest.curlSide,w);
                     tail.wave=mix(tail.wave,rest.wave,w);
                 }
             },
@@ -544,28 +544,6 @@ function registerPetMotion(rig, models) {
         return p;
     }
 
-    // Wind up on the actual feet. The trailing tail is low before the
-    // first turn so looking toward the camera cannot pump it up and down.
-    function whirl(steps,height,turns=1,biped=false) {
-        function turn(p,t,w) {
-            const coil=bump(t,.061,.061);
-            const n=pivot(p,t,steps,height,.052,.431,biped,turns);
-            p.root.yaw-=Math.sign(steps)*.33*coil;
-            bow(p,8*coil+3*w*swell(n*2),4*coil);
-            lean(p,4*w*sin(n),-.14*w*sin(n));
-            p.pelvis.y-=5*coil;
-            if (rig.coat!=='pug') {
-                const lower=win(t,0,.48,.063);
-                p.tail.lift=mix(p.tail.lift,-.28,lower);
-                p.tail.curlUp=mix(p.tail.curlUp,.39,lower);
-                p.tail.side=mix(p.tail.side,-Math.sign(steps)*.49,lower);
-                p.tail.curlSide=mix(p.tail.curlSide,-Math.sign(steps)*.81,lower);
-            }
-        }
-        turn.turns=Math.sign(steps)*turns;
-        return turn;
-    }
-
     // Begin the landing in the chest and pelvis frame. Constrain the last
     // few units of each kick after its individual recoil has been added.
     function foldPaws(p,spec,w,limit) {
@@ -617,32 +595,31 @@ function registerPetMotion(rig, models) {
         const [angle,ground,recover,bearing]=program.landing;
         const side=Math.sign(angle);
         const spin=win(t,.04,.49,.1), landed=win(t,ground-.012,recover+.067,.069);
-        let p;
-        if (t>.39) {
-            const phase=t<.47 ? t :
-                t<ground ? mix(.47,.57,(t-.47)/(ground-.47)) :
-                t<.65 ? mix(.57,.65,(t-ground)/(.65-ground)) :
-                t<recover ? mix(.65,.82,(t-.65)/(recover-.65)) :
-                mix(.82,.885,clamp((t-recover)/(.921-recover)));
-            p=base.spinFall(phase,yaw);
-            shape(p,'spinFall',phase);
+        // The original clip derives each diagonal step from the accumulated
+        // angle of the three turns. Retiming starts after the last footfall.
+        const phase=t<.47 ? t :
+            t<ground ? mix(.47,.57,(t-.47)/(ground-.47)) :
+            t<.65 ? mix(.57,.65,(t-ground)/(.65-ground)) :
+            t<recover ? mix(.65,.82,(t-.65)/(recover-.65)) :
+            mix(.82,.885,clamp((t-recover)/(.921-recover)));
+        let p=base.spinFall(phase,yaw);
+        shape(p,'spinFall',phase);
+        if (t<.05) p=CatPose.lerp(keys.idle,p,ss(0,.05,t));
+        if (side<0 && t>.43) {
+            // Mirror just the stumble, keeping the three completed turns.
+            const from=t<.47 && clone(p);
             p.root.yaw-=3*TAU;
-            if (side<0) reflect(p);
-            p.root.yaw+=TAU*(program.wind.turns || side)+side*(35-bearing)*CatPose.DEG*landed;
-            p.root.roll+=(angle-side*150)*CatPose.DEG*landed;
-            if (t>.873) p=CatPose.lerp(p,keys.idle,ss(.873,.998,t));
-            p.eyes.phase=t<.962 ? 3*TAU*t : 0;
-            p.eyes.dizzy=1-ss(.882,.933,t);
-            p.fx.stars=win(t,ground-.05,.923,.075);
-            p.fx.phase=frac(t*3);
+            reflect(p);
+            p.root.yaw+=3*TAU;
+            if (from) p=CatPose.lerp(from,p,ss(.43,.47,t));
         }
-        if (t<.47) {
-            const winding=clone(keys.idle);
-            program.wind(winding,t,spin);
-            winding.eyes.dizzy=ss(.12,.2,t);
-            winding.eyes.phase=t*3*TAU;
-            p=p ? CatPose.lerp(winding,p,ss(.39,.47,t)) : winding;
-        }
+        p.root.yaw+=side*(35-bearing)*CatPose.DEG*landed;
+        p.root.roll+=(angle-side*150)*CatPose.DEG*landed;
+        if (t>.873) p=CatPose.lerp(p,keys.idle,ss(.873,.998,t));
+        p.eyes.phase=t<.962 ? 3*TAU*t : 0;
+        p.eyes.dizzy=ss(.12,.2,t)*(1-ss(.882,.933,t));
+        p.fx.stars=win(t,ground-.05,.923,.075);
+        p.fx.phase=frac(t*3);
         const pads=pawReach(spec)>0;
         const folded=pads ? ss(.28,1.55,abs(CatPose.wrap(p.root.roll))) : 0;
         if (folded) foldPaws(p,spec,folded,false);

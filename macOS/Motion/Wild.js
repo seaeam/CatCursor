@@ -1,6 +1,6 @@
 'use strict';
 
-function wildMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean,bow,paw,pair,ears,lift,wag,flag,
+function wildMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,paw,pair,ears,lift,wag,flag,
     sin,cos,swell,win,bump,ss,mix,TAU}) {
 
     // Red fox. Triangulate a rustle with the ears before diving nose first.
@@ -85,7 +85,6 @@ function wildMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean
             look(p,(s||1)*.29*back,0,.23*back);
         },.19),
         landing:[-146,.582,.772,36],
-        wind:whirl(-4,13),
         spinFall(p,t,spin,flat,rise) {
             ears(p,.45*spin,.48*flat);
             p.head.yaw+=.28*flat;
@@ -222,7 +221,6 @@ function wildMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean
             pair(p,.7*back,12,15,18,.87);
         }),
         landing:[152,.557,.809,32],
-        wind:whirl(5,8),
         spinFall(p,t,spin,flat,rise) {
             p.head.roll+=.28*spin;
             p.legFL.x+=5*flat;
@@ -353,13 +351,6 @@ function wildMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean
             p.chest.y-=7*hit;
         },.18),
         landing:[160,.571,.797,29],
-        wind(p,t,w) {
-            p.root.yaw=TAU*ss(.051,.448,t);
-            p.tail.phase=TAU*5*t;
-            p.tail.wave=w;
-            signal(p,-1,w,.71);
-            p.chest.y-=6*w;
-        },
         spinFall(p,t,spin,flat,rise) {
             ears(p,-.52*flat,.86*flat*sin(5*t));
             pair(p,flat,16,12,21);
@@ -498,11 +489,6 @@ function wildMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean
             pair(p,back,32,16,4);
         },.2),
         landing:[-147,.585,.804,37],
-        wind(p,t,w) {
-            const turn=pivot(p,t,-5,6,.064,.436,true);
-            pair(p,w,35,29+8*sin(turn),1);
-            lean(p,5*w*cos(turn),.23*w*sin(turn));
-        },
         spinFall(p,t,spin,flat,rise) {
             p.head.roll-=.17*flat;
             p.head.pitch-=.19*flat;
@@ -628,7 +614,6 @@ function wildMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean
             p.tail.side-=.34*(s||1)*hit;
         },.19),
         landing:[168,.562,.828,27],
-        wind:whirl(6,6),
         spinFall(p,t,spin,flat,rise) {
             // Play dead, then twitch the nose before opening the ears.
             const still=win(t,.583,.844,.066);
@@ -759,7 +744,6 @@ function wildMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean
             p.eyes.happy=.8*back;
         },.188),
         landing:[-158,.573,.787,32],
-        wind:whirl(-5,9),
         spinFall(p,t,spin,flat,rise) {
             // Float with clasped paws, sculling with the hind feet.
             for (const side of [-1,1]) {
@@ -895,7 +879,6 @@ function wildMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean
             if(s) lean(p,2*s*up,.14*s*up);
         },.178),
         landing:[139,.584,.821,43],
-        wind:whirl(6,5),
         spinFall(p,t,spin,flat,rise) {
             p.head.roll-=.18*spin;
             p.legFL.y+=5*flat;
@@ -1027,7 +1010,6 @@ function wildMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean
             p.head.roll+=(s||1)*.35*back;
         }),
         landing:[-164,.56,.814,28],
-        wind:whirl(-5,7),
         spinFall(p,t,spin,flat,rise) {
             p.pelvis.roll+=.24*spin;
             p.legFR.y+=6*flat;
@@ -1158,7 +1140,6 @@ function wildMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean
             p.tail.side-=side*.37*up;
         },.201),
         landing:[145,.583,.756,38],
-        wind:whirl(5,12),
         spinFall(p,t,spin,flat,rise) {
             ears(p,.52*spin,.37*flat);
             p.legBL.z-=8*flat;
@@ -1298,7 +1279,6 @@ function wildMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean
             p.tail.curlSide-=.81*back;
         }),
         landing:[-151,.566,.812,34],
-        wind:whirl(-5,10),
         spinFall(p,t,spin,flat,rise) {
             toss(p,t*5,.74*spin);
             p.head.roll-=.19*flat;
@@ -1444,7 +1424,6 @@ function wildMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean
             p.tail.curlSide-=.93*(s||1)*back;
         },.187),
         landing:[156,.578,.765,32],
-        wind:whirl(4,12),
         spinFall(p,t,spin,flat,rise) {
             p.chest.roll+=.16*spin;
             p.legFL.x-=6*flat;

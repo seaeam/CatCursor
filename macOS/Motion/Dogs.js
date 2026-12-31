@@ -1,6 +1,6 @@
 'use strict';
 
-function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean,bow,paw,pair,ears,lift,wag,flag,
+function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,paw,pair,ears,lift,wag,flag,
     sin,cos,swell,win,bump,ss}) {
     // The base of a wag travels through the hips, then out to the tip.
     // A planted paw stays planted even at the widest part of the swing.
@@ -119,7 +119,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean,
             p.tail.lift+=.54*invite;
         }),
         landing:[146,.57,.765,41],
-        wind:whirl(4,10,2),
         spinFall(p,t,spin,flat,rise) {
             p.earL.splay+=.55*spin;
             p.earR.splay+=.47*spin;
@@ -260,7 +259,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean,
             huff(p,.84*back);
         },.19),
         landing:[-155,.559,.812,26],
-        wind:whirl(-4,7),
         spinFall(p,t,spin,flat,rise) {
             p.head.y+=4*spin;
             p.root.roll-=.12*flat;
@@ -402,7 +400,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean,
             p.tail.lift-=.148*up;
         },.2),
         landing:[141,.585,.802,44],
-        wind:whirl(5,6),
         spinFall(p,t,spin,flat,rise) {
             p.pelvis.z-=4*spin;
             p.earL.splay+=.7*spin;
@@ -545,7 +542,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean,
             if (!s) paw(p,1,back,19,14,26,.5);
         }),
         landing:[-148,.579,.809,36],
-        wind:whirl(-4,10),
         spinFall(p,t,spin,flat,rise) {
             p.earL.splay+=.66*spin;
             p.earR.splay+=.66*spin;
@@ -685,9 +681,8 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean,
             p.mouth.open=.65*back;
         },.185),
         landing:[-161,.561,.756,31],
-        wind:whirl(-3,13,2),
         spinFall(p,t,spin,flat,rise) {
-            lift(p,5*spin*swell(t*6)+4*rise);
+            lift(p,4*rise);
             ears(p,.54*spin,.72*spin);
             const scramble=flat*sin(9*t);
             p.legFL.z+=7*scramble;
@@ -821,7 +816,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean,
             p.tail.side-=.61*(s || -1)*back;
         },.191),
         landing:[-143,.571,.775,43],
-        wind:whirl(-4,8,2),
         spinFall(p,t,spin,flat,rise) {
             focus(p,.44*spin);
             p.earL.pitch-=.66*flat;
@@ -973,7 +967,6 @@ function dogMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean,
             else pair(p,back,10,18,23,.9);
         },.24),
         landing:[159,.568,.786,26],
-        wind:whirl(4,13,2),
         spinFall(p,t,spin,flat,rise) {
             p.tail.curlUp+=.59*spin;
             p.tail.curlSide-=1.21*flat;

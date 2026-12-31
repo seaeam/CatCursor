@@ -95,6 +95,26 @@ test('desktop input, switches of monitor density, loading and yarn match', () =>
     }
 });
 
+test('desktop return and hard-shake footfalls match the Windows payload',()=>{
+    const state=vm.runInContext('() => displayed.state',mac);
+    for (const pet of ['black','orange','penguin','crab','spider']) {
+        mac.reset(); configure(pet,false,''); win.dispatch(0,pet,false,'');
+        let steps=0;
+        for(let i=-30;i<=150;i++) {
+            const t=(i+30)*1000/30;
+            const shake=i>60 ? 100*Math.sin(Math.min(24,i-60)*Math.PI/3) : 0;
+            const x=1000+Math.min(0,i)*20+shake,y=600+Math.min(0,i)*7;
+            const args=[t,1/30,x,y,1800,1200,pet,.95,''];
+            const frame=win.dispatch(1,...args,1,false);
+            same(mac.updatePet(...args,0,0,1,false),frame,pet+' frame '+i);
+            if(i===12) assert.ok(frame[1]<x,pet+' skipped the pause');
+            if(i===55) assert.ok(frame[1]>x && frame[2]<y,pet+' missed upper right');
+            if(state()==='spinFall') steps++;
+        }
+        assert.ok(steps>50,pet+' did not turn and fall');
+    }
+});
+
 test('full-screen exit, interrupted re-entry and screen edges match the native Windows payload',()=>{
     for (const key of pets) {
         mac.reset(); configure(key,true,''); win.dispatch(0,key,true,'');

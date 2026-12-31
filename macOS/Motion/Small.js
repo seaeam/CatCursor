@@ -1,6 +1,6 @@
 'use strict';
 
-function smallMoves({pet,gait,settle,strike,pivot,hop,whirl,call,look,lean,bow,paw,pair,ears,lift,flag,
+function smallMoves({pet,gait,settle,strike,pivot,hop,call,look,lean,bow,paw,pair,ears,lift,flag,
     sin,cos,swell,win,bump,ss,mix,frac,TAU}) {
     // These two torsos shorten considerably when they curl up. Place the
     // little feet relative to the moving hips, including the sideways roll.
@@ -97,7 +97,6 @@ function smallMoves({pet,gait,settle,strike,pivot,hop,whirl,call,look,lean,bow,p
             bow(p,5*hit,2*up);
         },.197),
         landing:[159,.56,.8,29],
-        wind:whirl(6,6),
         spinFall(p,t,spin,flat,rise) {
             p.tail.wave=.87*spin+.76*flat;
             p.tail.phase=11*TAU*t;
@@ -230,7 +229,6 @@ function smallMoves({pet,gait,settle,strike,pivot,hop,whirl,call,look,lean,bow,p
             if (!s) pair(p,back,8,15,22,.86);
         },.199),
         landing:[-146,.584,.783,35],
-        wind:whirl(-3,10,2),
         spinFall(p,t,spin,flat,rise) {
             ears(p,.61*spin,.47*spin);
             p.earR.splay+=.52*flat;
@@ -369,10 +367,8 @@ function smallMoves({pet,gait,settle,strike,pivot,hop,whirl,call,look,lean,bow,p
             cradle(p,back,0);
         },.201),
         landing:[-151,.574,.812,39],
-        wind:whirl(-5,7),
         spinFall(p,t,spin,flat,rise) {
             p.head.roll+=.19*spin*sin(6*t);
-            p.root.squash-=.1*spin*swell(6*t);
             p.head.yaw+=.16*flat;
             p.head.pitch-=.17*flat;
             p.root.squash+=.08*rise;
@@ -513,7 +509,6 @@ function smallMoves({pet,gait,settle,strike,pivot,hop,whirl,call,look,lean,bow,p
             p.chest.z+=4*hit;
         },.212),
         landing:[-143,.585,.803,42],
-        wind:whirl(-4,5),
         spinFall(p,t,spin,flat,rise) {
             fan(p,.79*spin+.69*rise);
             p.earR.pitch+=.43*flat*sin(5*t);
@@ -653,13 +648,6 @@ function smallMoves({pet,gait,settle,strike,pivot,hop,whirl,call,look,lean,bow,p
             gulp(p,.74*back);
         },.19),
         landing:[155,.575,.788,33],
-        wind(p,t,w) {
-            const a=hop(p,t,.051,.226,.5,12)+hop(p,t,.243,.419,.5,16);
-            p.legBL.z-=11*a;
-            p.legBR.z-=11*a;
-            p.head.pitch+=.17*a;
-            p.root.squash+=.11*a-.1*w*(1-a);
-        },
         spinFall(p,t,spin,flat,rise) {
             p.chest.y+=3*spin;
             p.head.roll+=.16*flat*sin(t*6);
@@ -798,7 +786,6 @@ function smallMoves({pet,gait,settle,strike,pivot,hop,whirl,call,look,lean,bow,p
             p.legBR.y+=4*up;
         },.208),
         landing:[147,.567,.807,35],
-        wind:whirl(5,9,1,true),
         spinFall(p,t,spin,flat,rise) {
             flap(p,t*7,spin);
             p.head.roll+=.17*flat;
@@ -929,7 +916,6 @@ function smallMoves({pet,gait,settle,strike,pivot,hop,whirl,call,look,lean,bow,p
             if (!s) p.legFR.y-=6*up;
         }),
         landing:[-157,.58,.818,30],
-        wind:whirl(-5,4,1,true),
         spinFall(p,t,spin,flat,rise) {
             shelter(p,.71*spin);
             p.head.roll-=.23*flat;
@@ -1053,12 +1039,6 @@ function smallMoves({pet,gait,settle,strike,pivot,hop,whirl,call,look,lean,bow,p
             }
         },.203),
         landing:[-166,.562,.774,24],
-        wind(p,t,w) {
-            p.root.yaw=-TAU*ss(.046,.435,t);
-            p.tail.wave=w;
-            p.tail.phase=TAU*6*t;
-            p.pelvis.y+=9*w;
-        },
         spinFall(p,t,spin,flat,rise) {
             p.head.roll-=.13*flat;
             p.legFL.y+=32*flat*swell(7*t);

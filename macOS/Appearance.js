@@ -392,8 +392,8 @@ const appearance = (() => {
     function visiblePose(pose, state) {
         const {ss}=CatClips.tools;
         if (state==='spinFall' && pose.eyes.dizzy>0) {
-            // Each animal spins and lands at its own angle. Remove only
-            // the incoming bearing when showing the dazed expression.
+            // Each animal lands at its own angle. Remove only the
+            // incoming bearing when showing the dazed expression.
             const phase=pose.eyes.phase/(6*Math.PI);
             const weight=ss(.4,.59,phase)*(1-ss(.815,.9,phase));
             if (weight) {
@@ -491,15 +491,20 @@ const appearance = (() => {
         // by the projected radius so the lower edge clears the ground.
         const clearance=roll*(Math.hypot(16,(crab ? 29 : 28)*edge)-13);
         const swing=pose.tail.phase, drive=clamp(pose.tail.wave,0,1);
+        // In the dizzy turn the front and rear feet set the rhythm for
+        // the extra legs. Release them as the shell starts to topple.
+        const spin=options.state==='spinFall' ? CatClips.tools.win(eyes.phase/(6*Math.PI),0,.49,.06) : 0;
         // Keep the elbow connected to its shoulder in a swat or a tumble.
         // The underlying foot coordinates also contain the body rotation,
         // so take local-space gait offsets before rotating the whole rig.
         const limbs=[-1,1].map(side=>{
             const paw=side>0 ? pose.legFL : pose.legFR;
+            const back=side>0 ? pose.legBL : pose.legBR;
+            const pivot=spin*clamp((paw.z-back.z-34)/15,-1,1)*clamp(-back.z/8,0,1);
             const joint=side>0 ? pose.earL : pose.earR;
-            return {side,reach:ss(18,39,paw.z),up:ss(0,32,paw.y),
+            return {side,pivot,reach:ss(18,39,paw.z),up:ss(0,32,paw.y),
                 spread:clamp((paw.x*side-10)*.35,-5,7),grip:joint.splay,
-                stride:drive*side*Math.sin(swing)};
+                stride:drive*side*Math.sin(swing)+pivot};
         });
         function line(x,y,kx,ky,tx,ty,width,color) {
             ctx.beginPath();
@@ -558,30 +563,31 @@ const appearance = (() => {
         const lower=tint(fur,-.19);
         for (const rim of [true,false]) {
             const r=rim ? 2.9 : 0, legColor=rim ? white : lower;
-            for (const {side,stride,up,reach,spread} of limbs) {
+            for (const {side,stride,up,reach,spread,pivot} of limbs) {
                 for (let i=crab ? 2 : 3;i>=0;i--) {
                     // A diagonal pair supports a jumping spider at each
                     // transfer. A crab passes a wave down each side.
                     const beat=swing+(side<0 ? Math.PI : 0)+i*(crab ? 2.0944 : 2.84);
                     const scuttle = crab ? Math.sin(retreat*Math.PI*4)*Math.sin(retreat*Math.PI) : 0;
                     const phase=drive*Math.sin(beat)+(i%2 ? 1 : -1)*scuttle;
+                    const turnStep=(i%2 ? 1 : -1)*pivot;
                     const airborne=Math.max(0,Math.cos(beat));
                     const step=airborne*airborne*drive;
                     const foldLeg=clamp(tuck+roll*edge*((1.5-i)*.095+side*.13),0,1);
                     const span=crab ? (12+7.7*i)*(1-.32*foldLeg) : (24+7.6*i)*(1-.46*foldLeg);
                     const lead=!crab && !i;
                     const reachX=lead ? spread+5*reach+3*up : 0;
-                    const tx=side*(span+reachX)*(1-sideView*.13)+turn*(1.5-i)*1.6+
+                    const tx=side*(span+reachX+1.7*turnStep)*(1-sideView*.13)+turn*(1.5-i)*1.6+
                         phase*(crab ? 4.1 : 2.3);
                     const balance=tx*Math.sin(tilt)*(1-ss(.13,.45,Math.abs(tilt)));
                     const flutter=inverted*(4+3.5*Math.sin(pose.eyes.phase*2.5+i*2+side));
-                    const ty=height-1-i*1.45-step*(crab ? 4 : 6)-foldLeg*(8+i)-balance+flutter;
+                    const ty=height-1-i*1.45-step*(crab ? 4 : 6)-4*Math.max(0,turnStep)-foldLeg*(8+i)-balance+flutter;
                     if (crab) {
                         line(side*9,3,tx+side*4,ty-1,tx,ty,4+r*2,legColor);
                     } else {
                         const kx=tx+side*(2+phase-(lead ? 6*up : 0));
                         const ky=-7-i*1.7-(lead ? up*14 : up*2)-step*4+Math.abs(stride)*2;
-                        const tipY=ty-(lead ? up*42 : 0);
+                        const tipY=ty-(lead ? up*(42-26*spin) : 0);
                         const color=rim ? white : lead ? '#453253' : fur;
                         line(0,4,kx*.8,ky-3,kx,ky,5.5+2*r,legColor);
                         line(kx,ky,kx+side*5,ky+7,tx,tipY,5+2*r,color);

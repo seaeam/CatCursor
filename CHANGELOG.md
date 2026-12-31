@@ -1,5 +1,23 @@
 # 更新日志
 
+## [1.1.3] - 2026-12-31 · 恢复停步归位和转圈时的脚步
+
+这次小更新修复了 1.1.2 中的两处动作问题，macOS 和 Windows 同步生效。
+
+- **鼠标停下约半秒后**，宠物会像以前一样走到指针右上方，坐一会儿再趴下睡觉。
+- **快速大幅晃动鼠标时**，宠物会按原来的节奏交替迈脚，原地转三圈后晕倒。轻晃时的开心转圈，以及每只宠物各自的倒地和起身动作都保留了下来。
+
+### 下载与升级
+
+已安装的用户可以在「设置 → 通用」点「检查更新」，再点「立即更新」。手动替换前请先退出旧版。
+
+| 系统 | 选择机型下载 |
+| --- | --- |
+| macOS 14 或更新版本 | [Apple 芯片](https://github.com/seaeam/CatCursor/releases/download/v1.1.3/CatCursor-macOS-Apple-Silicon-arm64.dmg) · [Intel 芯片](https://github.com/seaeam/CatCursor/releases/download/v1.1.3/CatCursor-macOS-Intel-x86_64.dmg) |
+| Windows 10 版本 2004 起、Windows 11 | [Intel / AMD 64 位](https://github.com/seaeam/CatCursor/releases/download/v1.1.3/CatCursor-Windows-x64.exe) · [Windows 10 32 位](https://github.com/seaeam/CatCursor/releases/download/v1.1.3/CatCursor-Windows-x86.exe) · [Windows 11 ARM64](https://github.com/seaeam/CatCursor/releases/download/v1.1.3/CatCursor-Windows-arm64.exe) |
+
+Mac 打开 DMG，把「猫猫光标」拖入「应用程序」。Windows 保存 EXE 后双击运行。macOS 版使用本地签名，未经 Apple 公证，Windows 版未签名。可用 [SHA256SUMS](https://github.com/seaeam/CatCursor/releases/download/v1.1.3/SHA256SUMS) 核对安装包。
+
 ## [1.1.2] - 2026-12-30 · 36 只宠物，各有小动作
 
 这次为 36 只宠物分别打磨了动作。试试轻轻晃两下鼠标，再停下来看看。

@@ -575,6 +575,58 @@ test('tail tips follow a reversal without snapping across the body at 30, 60 and
     }
 });
 
+test('the dizzy turn steps on alternating diagonals through the original three revolutions',()=>{
+    // 1.1.1 landmarks in rig units, before the individual landing and recoil.
+    // Keep the bearing with each footfall: the paws must not turn on a separate clock.
+    const steps=[
+        // time, yaw, front L/R and back L/R heights, left front x/z and curl
+        [.12,4.3648,10.19,0,0,8.29,6.82,22.42,.65],
+        [.25,13.9969,0,11.32,11.95,0,11.16,20.80,0],
+        [.40,6*Math.PI,0,12.75,4.68,2.96,17.23,16.13,0],
+    ];
+    for(const key of allPets) for(const [t,yaw,fl,fr,bl,br,x,z,curl] of steps) {
+        const p=petPose(key,'spinFall',t);
+        const label=key+' at '+t;
+        assert.ok(Math.abs(p.root.yaw-yaw)<.001,label+' bearing');
+        assert.equal(p.root.y,0,label+' left the floor');
+        assert.equal(p.root.squash,1,label+' changed the step radius');
+        const bird=key==='duck'||key==='penguin';
+        const scale=bird ? .42 : 1;
+        assert.ok(Math.abs(p.legBL.y-bl*scale)<.01 && Math.abs(p.legBR.y-br*scale)<.01,label+' hind feet');
+        if (bird || key==='hermitCrab') continue; // wings and pincers
+        assert.ok(Math.abs(p.legFL.y-fl)<.01 && Math.abs(p.legFR.y-fr)<.01,label+' forefeet');
+        const offset=key==='burgerHamster' ? 3 : 0;
+        assert.ok(Math.abs(p.legFL.x-x-offset)<.01 && Math.abs(p.legFL.z-z)<.01 &&
+            Math.abs(p.legFL.curl-curl)<.01,label+' front paw arc');
+    }
+});
+
+test('crab and spider alternate the extra legs with the dizzy steps',t=>{
+    const paths=vm.runInContext('samplePaths',world);
+    const appearance=vm.runInContext('appearance',world);
+    const curve=paths.quadraticCurveTo;
+    const tips=[];
+    paths.quadraticCurveTo=function(...args) {
+        tips.push(args[3]);
+        return curve.apply(this,args);
+    };
+    t.after(()=>{ delete paths.quadraticCurveTo; });
+    for(const key of ['crab','spider']) {
+        function footHeightDifference(at) {
+            const p=petPose(key,'spinFall',at);
+            // Legs are drawn back to front, with two curves per spider
+            // leg. Compare legs 2 and 1 without the tilt of the shell.
+            p.root.roll=p.head.roll=p.root.yaw=0;
+            tips.length=0;
+            paths.start(0,0);
+            appearance.draw(paths,p,{state:'spinFall',scale:1});
+            return key==='crab' ? tips[0]-tips[1] : tips[3]-tips[5];
+        }
+        assert.ok(Math.abs(footHeightDifference(.12)-1.41)<.01,key+' first step');
+        assert.ok(Math.abs(footHeightDifference(.20)+5.32)<.01,key+' next step');
+    }
+});
+
 test('fallen quadrupeds keep all four paws close to their own limb lengths',()=>{
     const rig=world.CatRig;
     for(const key of allPets) {
@@ -607,7 +659,7 @@ test('tails slide along the floor through both landing and recovery',()=>{
     }
 });
 
-test('a stop on either diagonal settles on the same side without performing a trick',()=>{
+test('after a half-second pause pets walk to the upper right and stay there through sleep',()=>{
     // A captured trajectory exercises braking, the optional turn, paw locks
     // and the controller's real dwell times. The clip preview is longer.
     for (const key of allPets) for (const sign of [-1,1]) {
@@ -615,24 +667,32 @@ test('a stop on either diagonal settles on the same side without performing a tr
         const model=world.CatController.create({x:1600-740*sign,y:700,scale:.95});
         model.setBounds(3200,1800);
         const first={};
+        let previousX;
         for (let i=-60;i<=232;i++) {
             const u=Math.min(0,i/60), ms=(i+60)*1000/60;
             model.pointerMove(1600+740*sign*u,955.3+255.3*u,ms);
-            const {state,pose:p}=model.update(1/60,ms);
+            const {state,pose:p,x,y}=model.update(1/60,ms);
             const label=key+' '+sign+' at '+i;
-            if (i>=29 && i<=56) assert.equal(state,'idle',label+' turned back');
+            if (i>=24 && i<=29) assert.equal(state,'idle',label+' skipped pause');
+            if (i===29) assert.ok((1600-x)*sign>25,label+' approach');
+            if (i>=31 && i<=56) assert.equal(state,sign===1 ? 'walk' : 'idle',label);
+            if (i>=31 && i<=94) {
+                assert.ok(Math.abs(x-previousX)<2,label+' jumped across pointer');
+                if (sign===-1) assert.ok(Math.abs(x-previousX)<.01,label+' already in place');
+            }
+            previousX=x;
             if (i>=94 && i<=130) assert.equal(state,'sit',label+' did not settle');
+            if (i>=94) assert.ok(x>1625 && y<947 && p.root.yaw<-.5,label+' missed upper right');
             if (i===232) {
                 assert.equal(state,'sleep',label);
                 if (['black','fox','sphynx','tiger','spitz'].includes(key)) {
-                    assert.ok(p.head.yaw*sign<-.4 && p.tail.side*sign<-.8,
+                    assert.ok(p.head.yaw>.4 && p.tail.side>.8,
                         label+' turned away from its own tail');
                 }
             }
             if (i<29 || i>130) continue;
-            assert.ok(p.root.yaw*sign>.48,label+' crossed the pointer');
             assert.ok(p.root.y<.01 && p.mouth.open<.3,label+' jumped or panted');
-            if (i>56 && i<100) continue;
+            if (state==='walk' || i>56 && i<112) continue;
             const start=first[state]??=p;
             assert.ok(distance3D(p.head,start.head)<4.8,label+' bobbed its head');
             assert.ok(Math.abs(p.head.roll-start.head.roll)<.24,label+' shook its head');
@@ -644,7 +704,7 @@ test('a stop on either diagonal settles on the same side without performing a tr
     }
 });
 
-test('a final turn flows into rest without restarting the gait',()=>{
+test('the walk around the pointer finishes once from every approach and refresh rate',()=>{
     for(const key of ['black','britishShorthair','spitz','penguin','fox','otter']) {
         petPose(key,'idle',0);
         const scale=.95*world.CatRig.ANIMALS[world.CatRig.animal].scale;
@@ -653,16 +713,24 @@ test('a final turn flows into rest without restarting the gait',()=>{
                 const dx=speed*Math.sin(angle*Math.PI/180),dy=speed*Math.cos(angle*Math.PI/180);
                 const model=world.CatController.create({x:1700-dx,y:980-dy,scale});
                 model.setBounds(3400,1950);
-                let resting=false, seated=false;
-                for(let i=-hz;i<1.6*hz;i++) {
+                let returning=false, settled=false, seated=false;
+                for(let i=-hz;i<2.2*hz;i++) {
                     const u=Math.min(0,i/hz), ms=1000*(1+i/hz);
                     model.pointerMove(1700+dx*u,980+dy*u,ms);
-                    const {state}=model.update(1/hz,ms);
-                    if(i<0) continue;
-                    if(state==='sit') seated=true;
-                    if(state==='idle' || seated) resting=true;
-                    if(resting) assert.ok(state==='idle'||state==='sit',
-                        key+' started moving after stopping at '+angle+'°, '+hz+' Hz');
+                    const {state,x,y}=model.update(1/hz,ms);
+                    if(i<.48*hz) continue;
+                    const label=key+' at '+angle+'°, '+hz+' Hz';
+                    if (state==='walk') {
+                        assert.ok(!settled,label+' restarted');
+                        returning=true;
+                    } else {
+                        assert.ok(state==='idle'||state==='sit',label+' '+state);
+                        if (returning || state==='sit') settled=true;
+                    }
+                    if(state==='sit') {
+                        seated=true;
+                        assert.ok(x>1700 && y<980,label+' sat on wrong side');
+                    }
                 }
                 assert.ok(seated,key+' did not finish turning at '+angle+'°');
             }

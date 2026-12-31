@@ -1,6 +1,6 @@
 'use strict';
 
-function catMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean,bow,paw,pair,ears,lift,wag,flag,
+function catMoves({pet,gait,settle,strike,pivot,hop,barrel,call,look,lean,bow,paw,pair,ears,lift,wag,flag,
     sin,cos,swell,win,bump,ss,mix}) {
     // The shorthair follows an invisible speck. Its eyes lead, then the
     // pointed ear, then the chin. The last thing to move is the tail tip.
@@ -79,7 +79,6 @@ function catMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean,
             if (!s) paw(p,-1,back,9,15,23,.94);
         }),
         landing:[153,.571,.798,34],
-        wind:whirl(4,10,2),
         spinFall(p,t,spin,flat,rise) {
             p.earR.pitch+=.49*spin;
             p.tail.curlSide+=.43*spin;
@@ -204,9 +203,7 @@ function catMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean,
             p.tail.curlSide+=.65*back;
         },.195),
         landing:[-157,.558,.818,26],
-        wind:whirl(-4,6),
         spinFall(p,t,spin,flat,rise) {
-            p.root.squash-=.09*spin;
             p.root.roll+=.1*flat;
             p.legBL.x-=9*flat;
             p.legBR.z+=9*flat;
@@ -341,7 +338,6 @@ function catMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean,
             p.eyes.open*=1-.66*hit;
         }),
         landing:[141,.574,.794,41],
-        wind:whirl(5,7),
         spinFall(p,t,spin,flat,rise) {
             ears(p,.54*spin,.24*rise);
             const rock=flat*sin(6*t);
@@ -463,9 +459,8 @@ function catMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean,
             p.earR.splay+=.35*back;
         },.24),
         landing:[-148,.564,.764,39],
-        wind:whirl(-3,11,2),
         spinFall(p,t,spin,flat,rise) {
-            lift(p,spin*4*swell(t*6)+3*rise);
+            lift(p,3*rise);
             p.tail.lift+=.82*spin;
             p.legFR.x+=9*flat;
             p.legFR.z+=11*flat;
@@ -586,7 +581,6 @@ function catMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean,
             p.eyes.open*=1-.86*back;
         },.24),
         landing:[163,.57,.818,29],
-        wind:whirl(4,6),
         spinFall(p,t,spin,flat,rise) {
             p.pelvis.y-=4*spin;
             p.chest.roll+=.17*spin*sin(4*t);
@@ -714,9 +708,7 @@ function catMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean,
             if (!s) pair(p,back,7,12,19,1);
         },.246),
         landing:[-144,.566,.788,33],
-        wind:whirl(-6,6),
         spinFall(p,t,spin,flat,rise) {
-            p.pelvis.z-=4*spin;
             p.head.roll-=.11*flat;
             p.legFL.x-=7*flat;
             p.legFR.x+=7*flat;
@@ -843,7 +835,6 @@ function catMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean,
             }
         },.2),
         landing:[-134,.592,.822,44],
-        wind:whirl(-5,8),
         spinFall(p,t,spin,flat,rise) {
             p.earL.splay+=.5*spin;
             p.legFR.x+=13*flat;
@@ -987,7 +978,6 @@ function catMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean,
             ears(p,.36*hit);
         },.185),
         landing:[155,.567,.747,39],
-        wind:whirl(3,13,2),
         spinFall(p,t,spin,flat,rise) {
             p.head.z+=6*spin;
             p.earL.pitch+=.39*spin;
@@ -1117,7 +1107,6 @@ function catMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean,
             p.tail.curlSide+=.86*hit;
         }),
         landing:[-162,.561,.77,28],
-        wind:whirl(-4,12,2),
         spinFall(p,t,spin,flat,rise) {
             ears(p,.6*spin,.41*flat);
             p.earL.pitch+=.4*flat*sin(7*t);
@@ -1242,7 +1231,6 @@ function catMoves({pet,gait,settle,strike,pivot,hop,barrel,whirl,call,look,lean,
             bow(p,6*back);
         },.234),
         landing:[139,.589,.826,43],
-        wind:whirl(5,5),
         spinFall(p,t,spin,flat,rise) {
             p.tail.curlSide+=.54*spin;
             p.head.z+=5*flat;
