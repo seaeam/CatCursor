@@ -1,6 +1,6 @@
 # 构建、测试与发布
 
-[回到首页](../README.md) · [使用指南](guide.md) · [打包记录](https://github.com/seaeam/CatCursor/actions/workflows/ci.yml)
+[回到首页](../README.md) · [使用指南](guide.md) · [已发布版本](https://github.com/seaeam/CatCursor/releases)
 
 ## 从源码构建
 
@@ -121,10 +121,16 @@ node Assets/RenderIcons.cjs
 
 ## 发布新版本
 
-1. 在 [CHANGELOG.md](../CHANGELOG.md) 顶部添加新版本的日期和说明，沿用上一条记录的下载表格，将下载链接中的标签改为新版本。日期后可加 ` · 标题`，发布时会接在版本号后面。
-2. 运行 `node scripts/version.cjs bump 1.2.0`，把示例版本换成目标版本。脚本同步 `VERSION`、macOS 和 Windows 版本信息。
-3. 运行上面的测试和受影响平台的构建自测。将版本、日志和代码一起合入 `main`。
+两端都在本地 Mac 打包。推送代码或版本号不会触发云端构建，也不会自动发布。
 
-Pull Request 和普通推送不占用打包机器。更新 `main` 的 `VERSION` 后，GitHub Actions 直接打包并发布两份 macOS DMG、三份 Windows EXE 和 `SHA256SUMS`。发布说明取自更新日志中对应版本的内容。已发布的版本不会被覆盖。发布中断后，可在 Actions 中选择 `main` 手动运行打包工作流。
+首次准备时，除了上面的 macOS 工具和 Node.js 24，还需要 [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases) 的 macOS 工具链。可解压到 `~/.local/opt/llvm-mingw`，或用 `LLVM_MINGW_ROOT` 指向包含 `bin` 的目录。也可以直接将工具链的 `bin` 加入 `PATH`。上传时使用 GitHub CLI，先用 `gh auth status` 检查当前账号能否访问目标仓库，未登录时运行 `gh auth login`。
+
+1. 在 [CHANGELOG.md](../CHANGELOG.md) 顶部添加新版本的日期和说明，沿用上一条记录的下载表格，将下载链接中的标签改为新版本。日期后可加 ` · 标题`，发布时会接在版本号后面。
+2. 运行 `node scripts/version.cjs bump 1.2.0`，把示例版本换成目标版本。提交版本、日志和代码，确认所有新增文件都在提交里。
+3. 运行 `bash scripts/package-local.sh`。脚本在临时目录解包当前 Git 提交，运行完整本地测试，构建并挂载两份 DMG，用 LLVM-MinGW 交叉编译三份 EXE，检查程序架构、版本和校验值。输出在 `dist/local/v版本号/`。
+4. 在 Windows 实机或虚拟机运行这三份 EXE 的[原生自测](../Windows/native/README.md#原生自测)。用 `bash scripts/release.sh --verify` 离线检查本地包与当前提交的文件内容、SHA256SUMS 都一致。验证通过后推送到 `main`。
+5. 运行 `bash scripts/release.sh`。脚本再次校验本地文件，读取更新日志，上传五个安装包和 `SHA256SUMS`，再将草稿发布为最新版。上传中断可以重跑这一步，已发布的版本不会被覆盖。
+
+发布后核对标签、公开下载文件的 SHA-256 和客户端更新提示。`SOURCE_TREE` 仅用于本地校验，不上传到 Release。
 
 README 中的动图和图片放在 `docs/media/`。演示视频单独上传到对应版本的 Release，文档链接使用固定版本号，方便回看历史演示。上传后核对文件名和下载内容。

@@ -14,7 +14,7 @@
 
 脚本执行 `npm ci`，运行 `pack.cjs` 打包共享模型和音效，然后生成独立的 `dist/CatCursor-Windows-x64.exe`、`dist/CatCursor-Windows-x86.exe` 或 `dist/CatCursor-Windows-arm64.exe`。每次构建都会校验程序的版本和 PE 架构。只修改 C++ 时可用 `.\Windows\native\build.cmd quick x64` 复用生成的脚本、目录和音效。
 
-使用 LLVM-MinGW 可以在 macOS 或 Linux 下运行 `bash Windows/native/cross.sh full x64`，最后一个参数也可换成 `x86` 或 `arm64`。GitHub Release 使用 Windows 原生 MSVC 构建。
+使用 LLVM-MinGW 可以在 macOS 或 Linux 下运行 `bash Windows/native/cross.sh full x64`，最后一个参数也可换成 `x86` 或 `arm64`。正式发布时用 [Mac 本地打包脚本](../../docs/development.md#发布新版本) 一次生成三份 EXE，再把 `dist/local/v版本号/` 下的文件复制到 Windows 进行原生自测。
 
 ## 运行与排查
 
